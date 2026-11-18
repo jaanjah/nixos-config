@@ -1,3 +1,20 @@
+{ pkgs, ... }:
+let
+  forgejo = "https://git.tailb30ba6.ts.net";
+
+  # Answers `get` with the Forgejo token stored in KWallet for whichever
+  # username git asks about (service=forgejo user=<login>).
+  forgejoCredential = pkgs.writeShellScript "git-credential-forgejo" ''
+    [ "$1" = get ] || exit 0
+    user=
+    while IFS='=' read -r key value; do
+      [ "$key" = username ] && user=$value
+    done
+    [ -n "$user" ] || exit 0
+    token=$(${pkgs.libsecret}/bin/secret-tool lookup service forgejo user "$user") || exit 0
+    printf 'password=%s\n' "$token"
+  '';
+in
 {
   # TODO: Setup ssh config for different ssh keys for different project
   programs.git = {
@@ -16,6 +33,10 @@
       };
       core = {
         editor = "vim";
+      };
+      credential.${forgejo} = {
+        username = "jaan";
+        helper = "${forgejoCredential}";
       };
       gpg = {
         format = "ssh";
@@ -37,6 +58,16 @@
       };
     };
   };
+
+  # Claude Code's global config (GIT_CONFIG_GLOBAL in ~/.claude/settings.json):
+  # everything above, but Forgejo pushes go as agent-claude. Commits stay
+  # authored and signed as you.
+  xdg.configFile."git/claude.gitconfig".text = ''
+    [include]
+      path = ~/.config/git/config
+    [credential "${forgejo}"]
+      username = agent-claude
+  '';
 
   # Target of gpg.ssh.allowedSignersFile above.
   xdg.configFile."git/allowed_signers".text = ''
