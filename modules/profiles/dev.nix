@@ -8,6 +8,8 @@ let
   cfg = config.jaan.profiles.dev;
 in
 {
+  imports = [ ../claude-code ];
+
   options.jaan.profiles.dev.enable = lib.mkEnableOption "developer tooling (system packages)";
 
   config = lib.mkIf cfg.enable {
