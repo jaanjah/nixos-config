@@ -1,7 +1,8 @@
 # git sync: switch the main checkout to origin's default branch, pull with
-# prune, then clean up what was merged: linked worktrees whose branch's
-# upstream is gone (left alone if they have changes or you're in one), the
-# folder they sat in once it's empty, and the merged branches themselves.
+# prune, then clean up what was merged: branches whose upstream is gone and
+# that are contained in the default branch, their linked worktrees (left
+# alone if they have changes, ignored files that can't be regenerated, or
+# you're in one), and the folder a worktree sat in once it's empty.
 
 here=$(git rev-parse --show-toplevel 2>/dev/null) || {
   echo "git sync: not in a git repository" >&2
@@ -26,11 +27,29 @@ worktree_of() {
 
 mapfile -t gone < <(git for-each-ref --format='%(refname:short) %(upstream:track)' refs/heads |
   awk '$2 == "[gone]" { print $1 }')
+# Ignored content git sync may delete with a worktree: things a build or
+# install brings back. Anything else ignored (a copied-in .env) is kept.
+regenerable='(^|/)(node_modules|\.direnv|\.superpowers|result|dist|build|coverage|\.cache|\.turbo|\.next|target)(/|$)|\.tsbuildinfo$'
+
 for b in "${gone[@]}"; do
+  # A gone upstream alone isn't proof of a merge (a closed PR, or commits
+  # added after the push); only clean up what the default branch contains.
+  if ! git merge-base --is-ancestor "$b" "$default"; then
+    echo "git sync: keeping $b: its remote is gone, but it isn't merged into $default"
+    continue
+  fi
   wt=$(worktree_of "$b")
   if [ -n "$wt" ]; then
     if [ "$wt" = "$here" ]; then
       echo "git sync: keeping $wt: $b is merged, but you're in it"
+      continue
+    fi
+    # git worktree remove refuses on untracked or modified files, but deletes
+    # ignored ones without asking.
+    extra=$(git -C "$wt" status --porcelain --ignored=matching 2>/dev/null |
+      sed -n 's/^!! //p' | grep -vE "$regenerable" | head -n 3 | paste -sd, -) || true
+    if [ -n "$extra" ]; then
+      echo "git sync: keeping $wt: $b is merged, but it has ignored files ($extra)" >&2
       continue
     fi
     if ! git worktree remove "$wt"; then

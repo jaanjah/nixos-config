@@ -6,6 +6,7 @@ pkgs.writeShellApplication {
     coreutils
     gawk
     git
+    gnugrep
     gnused
   ];
   text = builtins.readFile ./git-sync.sh;

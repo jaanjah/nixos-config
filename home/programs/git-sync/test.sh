@@ -23,7 +23,8 @@ has_branch() { git -C "$T/main" show-ref --verify --quiet "refs/heads/$1"; }
 git init -q --bare -b main "$T/origin.git"
 git clone -q "$T/origin.git" "$T/main" 2>/dev/null
 echo a >"$T/main/a"
-git -C "$T/main" add a
+printf '.env\nnode_modules/\n' >"$T/main/.gitignore"
+git -C "$T/main" add a .gitignore
 git -C "$T/main" commit -q -m init
 git -C "$T/main" push -q -u origin main
 
@@ -37,8 +38,16 @@ add_wt() {
   return 0
 }
 
-# merged <name>: the PR was merged and its remote branch deleted.
-merged() { git -C "$T/origin.git" branch -q -D "feat/$1"; }
+# merged <name>: the PR was merged into main and its remote branch deleted.
+git clone -q "$T/origin.git" "$T/srv" 2>/dev/null
+merged() {
+  git -C "$T/srv" fetch -q origin
+  git -C "$T/srv" merge -q --no-ff "origin/feat/$1" -m "merge $1"
+  git -C "$T/srv" push -q origin main
+  git -C "$T/srv" push -q origin --delete "feat/$1"
+}
+# abandoned <name>: remote branch deleted without merging (closed PR).
+abandoned() { git -C "$T/origin.git" branch -q -D "feat/$1"; }
 
 add_wt gone push
 merged gone
@@ -50,6 +59,15 @@ add_wt live push
 git -C "$T/main" branch -q feat/plain
 git -C "$T/main" push -q -u origin feat/plain
 merged plain
+add_wt closed push
+abandoned closed
+add_wt envfile push
+echo SECRET=1 >"$T/wt/envfile/.env"
+merged envfile
+add_wt deps push
+mkdir -p "$T/wt/deps/node_modules/x"
+echo x >"$T/wt/deps/node_modules/x/index.js"
+merged deps
 mkdir -p "$T/solo"
 git -C "$T/main" worktree add -q "$T/solo/only" -b feat/only
 git -C "$T/solo/only" push -q -u origin feat/only
@@ -63,6 +81,9 @@ check sync_keeps_unpushed_worktree "[ -d '$T/wt/local' ] && has_branch feat/loca
 check sync_keeps_live_branch_worktree "[ -d '$T/wt/live' ] && has_branch feat/live"
 check sync_deletes_gone_branch_without_worktree "! has_branch feat/plain"
 check sync_removes_empty_parent "[ ! -e '$T/solo' ]"
+check sync_keeps_unmerged_gone_branch "[ -d '$T/wt/closed' ] && has_branch feat/closed"
+check sync_keeps_worktree_with_ignored_env "[ -e '$T/wt/envfile/.env' ] && has_branch feat/envfile"
+check sync_removes_worktree_with_only_regenerable_ignored "[ ! -e '$T/wt/deps' ] && ! has_branch feat/deps"
 check sync_main_on_default_branch "[ \"\$(git -C '$T/main' branch --show-current)\" = main ]"
 
 # Run from inside linked worktrees: sync works on the main checkout, and
