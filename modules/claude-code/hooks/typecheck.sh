@@ -1,0 +1,29 @@
+# Stop hook: when TypeScript files changed against HEAD, runs the project's own
+# `tsc --noEmit`, and on type errors exits 2 so Claude goes back to fix them.
+# Only one forced continuation: with stop_hook_active set, Claude may stop.
+
+input=$(cat)
+active=$(jq -r '.stop_hook_active // false' <<<"$input" 2>/dev/null) || exit 0
+[ "$active" = true ] && exit 0
+cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null) || exit 0
+[ -n "$cwd" ] || exit 0
+
+root=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
+tsc=$root/node_modules/.bin/tsc
+[ -f "$root/tsconfig.json" ] && [ -x "$tsc" ] || exit 0
+
+# Modified tracked files plus new untracked ones. Collected before grepping:
+# `grep -q` on a live pipe can SIGPIPE git and, under pipefail, read as no
+# match.
+files=$({
+  git -C "$root" diff --name-only HEAD
+  git -C "$root" ls-files --others --exclude-standard
+} 2>/dev/null) || true
+grep -qE '\.(ts|tsx|mts|cts)$' <<<"$files" || exit 0
+
+out=$("$tsc" --noEmit -p "$root" 2>&1) && exit 0
+{
+  echo "typecheck: tsc --noEmit failed; fix these errors before finishing:"
+  tail -n 40 <<<"$out"
+} >&2
+exit 2

@@ -91,6 +91,158 @@ expect 0 guard_no_commits_feature_allowed $G "$(pre_json "$T/empty" 'git commit 
 
 expect 0 guard_non_git_command_allowed $G "$(pre_json "$T/main" 'ls -la')"
 
+# --- shared helpers for format and typecheck --------------------------------
+
+# expect_err <code> <name> <bin> <json> <text stderr must contain>
+expect_err() {
+  local want=$1 name=$2 bin=$3 json=$4 need=$5 err rc
+  err=$(printf '%s' "$json" | "$bin" 2>&1 >/dev/null)
+  rc=$?
+  if [ "$rc" -ne "$want" ]; then
+    fail "$name" "exit $rc, want $want (stderr: $err)"
+  elif [[ $err != *"$need"* ]]; then
+    fail "$name" "stderr lacks '$need' (stderr: $err)"
+  else
+    pass "$name"
+  fi
+}
+
+# log_has <name> <log> <text>: the log file exists and contains <text>
+log_has() {
+  if [ -f "$2" ] && grep -qF -- "$3" "$2"; then pass "$1"; else fail "$1" "log $2 lacks '$3'"; fi
+}
+
+# log_absent <name> <log>: the stub was never called
+log_absent() {
+  if [ ! -e "$2" ]; then pass "$1"; else fail "$1" "unexpected call: $(cat "$2")"; fi
+}
+
+BASH_BIN=$(command -v bash)
+
+# mkstub <path> <log> [exit code]: logs its arguments as [a][b]... per call
+mkstub() {
+  mkdir -p "$(dirname "$1")"
+  printf '#!%s\nfor a in "$@"; do printf "[%%s]" "$a"; done >>"%s"; echo >>"%s"\nexit %s\n' \
+    "$BASH_BIN" "$2" "$2" "${3:-0}" >"$1"
+  chmod +x "$1"
+}
+
+post_json() {
+  jq -nc --arg cwd "$1" --arg f "$2" \
+    '{hook_event_name: "PostToolUse", tool_name: "Edit", cwd: $cwd, tool_input: {file_path: $f}}'
+}
+
+stop_json() {
+  jq -nc --arg cwd "$1" --argjson active "${2:-false}" \
+    '{hook_event_name: "Stop", cwd: $cwd, stop_hook_active: $active}'
+}
+
+# --- format -----------------------------------------------------------------
+F=claude-format
+
+# mkproj <dir> [biome|prettier|both] [biome exit code]
+mkproj() {
+  mkdir -p "$1/src"
+  echo '{}' >"$1/package.json"
+  echo 'export const a = 1' >"$1/src/a.ts"
+  case ${2:-} in
+    biome | both)
+      echo '{}' >"$1/biome.json"
+      mkstub "$1/node_modules/.bin/biome" "$1/biome.log" "${3:-0}"
+      ;;
+  esac
+  case ${2:-} in
+    prettier | both) mkstub "$1/node_modules/.bin/prettier" "$1/prettier.log" ;;
+  esac
+}
+
+mkproj "$T/fmt-biome" biome
+expect 0 format_biome_exit0 $F "$(post_json "$T/fmt-biome" "$T/fmt-biome/src/a.ts")"
+log_has format_biome_used "$T/fmt-biome/biome.log" "[format][--write]"
+log_has format_biome_no_errors_on_unmatched "$T/fmt-biome/biome.log" "[--no-errors-on-unmatched]"
+log_has format_biome_abs_path "$T/fmt-biome/biome.log" "[$T/fmt-biome/src/a.ts]"
+
+mkproj "$T/fmt-prettier" prettier
+expect 0 format_prettier_exit0 $F "$(post_json "$T/fmt-prettier" "$T/fmt-prettier/src/a.ts")"
+log_has format_prettier_fallback "$T/fmt-prettier/prettier.log" "[--write][$T/fmt-prettier/src/a.ts]"
+
+mkproj "$T/fmt-both" both
+expect 0 format_both_exit0 $F "$(post_json "$T/fmt-both" "$T/fmt-both/src/a.ts")"
+log_has format_prefers_biome_over_prettier "$T/fmt-both/biome.log" "[format]"
+log_absent format_prettier_skipped_when_biome "$T/fmt-both/prettier.log"
+
+mkproj "$T/fmt-none"
+expect 0 format_no_local_tool_noop $F "$(post_json "$T/fmt-none" "$T/fmt-none/src/a.ts")"
+
+mkproj "$T/fmt-txt" biome
+echo notes >"$T/fmt-txt/notes.txt"
+expect 0 format_unsupported_ext_exit0 $F "$(post_json "$T/fmt-txt" "$T/fmt-txt/notes.txt")"
+log_absent format_unsupported_ext_noop "$T/fmt-txt/biome.log"
+
+mkproj "$T/fmt-space" biome
+echo 'export const b = 2' >"$T/fmt-space/src/my file.ts"
+expect 0 format_path_with_spaces_exit0 $F "$(post_json "$T/fmt-space" "$T/fmt-space/src/my file.ts")"
+log_has format_path_with_spaces "$T/fmt-space/biome.log" "[$T/fmt-space/src/my file.ts]"
+
+mkdir -p "$T/loose"
+echo 'export const c = 3' >"$T/loose/loose.ts"
+expect 0 format_outside_project_noop $F "$(post_json "$T/loose" "$T/loose/loose.ts")"
+
+mkproj "$T/fmt-fail" biome 1
+expect 0 format_formatter_fails_exit0 $F "$(post_json "$T/fmt-fail" "$T/fmt-fail/src/a.ts")"
+
+# --- typecheck --------------------------------------------------------------
+C=claude-typecheck
+
+# mkts <dir> [no-tsconfig]: git repo with a committed src/a.ts and a tsc stub
+# that prints a TS error and exits 1 while <dir>/.tsc-fail exists.
+mkts() {
+  mkrepo "$1" feat/x
+  mkdir -p "$1/src" "$1/node_modules/.bin"
+  echo node_modules >"$1/.gitignore"
+  echo '.tsc-fail' >>"$1/.gitignore"
+  echo '*.log' >>"$1/.gitignore"
+  echo 'export const a = 1' >"$1/src/a.ts"
+  [ "${2:-}" = no-tsconfig ] || echo '{}' >"$1/tsconfig.json"
+  git -C "$1" add -A
+  git -C "$1" commit -q -m ts
+  printf '#!%s\necho "[$*]" >>"%s"\nif [ -e "%s" ]; then echo "src/a.ts(1,14): error TS2322: Type string is not assignable to type number."; exit 1; fi\n' \
+    "$BASH_BIN" "$1/tsc.log" "$1/.tsc-fail" >"$1/node_modules/.bin/tsc"
+  chmod +x "$1/node_modules/.bin/tsc"
+}
+
+mkts "$T/ts-err"
+echo 'export const a: number = "x"' >"$T/ts-err/src/a.ts"
+touch "$T/ts-err/.tsc-fail"
+expect_err 2 typecheck_errors_block $C "$(stop_json "$T/ts-err")" TS2322
+log_has typecheck_runs_noemit "$T/ts-err/tsc.log" "--noEmit"
+expect 0 typecheck_stop_hook_active_allows $C "$(stop_json "$T/ts-err" true)"
+
+mkts "$T/ts-clean"
+echo 'export const a = 2' >"$T/ts-clean/src/a.ts"
+expect 0 typecheck_clean_allows $C "$(stop_json "$T/ts-clean")"
+log_has typecheck_clean_ran_tsc "$T/ts-clean/tsc.log" "--noEmit"
+
+mkts "$T/ts-md"
+echo docs >>"$T/ts-md/README"
+touch "$T/ts-md/.tsc-fail"
+expect 0 typecheck_no_ts_changes_skips $C "$(stop_json "$T/ts-md")"
+log_absent typecheck_no_ts_changes_no_tsc "$T/ts-md/tsc.log"
+
+mkts "$T/ts-new"
+echo 'export const n: number = "x"' >"$T/ts-new/src/new.ts"
+touch "$T/ts-new/.tsc-fail"
+expect_err 2 typecheck_untracked_ts_counts $C "$(stop_json "$T/ts-new")" TS2322
+
+mkts "$T/ts-nocfg" no-tsconfig
+echo 'export const a = 3' >"$T/ts-nocfg/src/a.ts"
+touch "$T/ts-nocfg/.tsc-fail"
+expect 0 typecheck_no_tsconfig_noop $C "$(stop_json "$T/ts-nocfg")"
+
+mkdir -p "$T/ts-plain"
+echo '{}' >"$T/ts-plain/tsconfig.json"
+expect 0 typecheck_not_git_repo_noop $C "$(stop_json "$T/ts-plain")"
+
 # ---------------------------------------------------------------------------
 echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]
