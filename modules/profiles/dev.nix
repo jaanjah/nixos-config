@@ -22,6 +22,7 @@ in
       marksman
       nasm
       nh
+      typescript-language-server
 
       argocd
       cntb
