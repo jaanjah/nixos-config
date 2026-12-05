@@ -26,7 +26,7 @@ git config --global alias.sync '!git-sync'
 git init -q --bare -b main "$T/origin.git"
 git clone -q "$T/origin.git" "$T/main" 2>/dev/null
 echo a >"$T/main/a"
-printf '.env\nnode_modules/\n' >"$T/main/.gitignore"
+printf '.env\nnode_modules/\n.pre-commit-config.yaml\nnotes/\n' >"$T/main/.gitignore"
 git -C "$T/main" add a .gitignore
 git -C "$T/main" commit -q -m init
 git -C "$T/main" push -q -u origin main
@@ -108,6 +108,31 @@ merged other2
 (cd "$T/wt/aliased" && GIT_DIR="$(git rev-parse --absolute-git-dir)" git-sync >/dev/null 2>&1)
 check sync_with_alias_git_dir_exit0 "[ $? -eq 0 ]"
 check sync_with_alias_git_dir_removes_others "[ ! -e '$T/wt/other2' ]"
+
+# Worktrees are disposable: only what can't be restored, or what is in use,
+# keeps a merged one.
+echo 'TOKEN=shared' >"$T/main/.env"
+add_wt link push
+ln -s /nix/store/nothing-pre-commit-config.json "$T/wt/link/.pre-commit-config.yaml"
+merged link
+add_wt copied push
+cp "$T/main/.env" "$T/wt/copied/.env"
+merged copied
+add_wt scratch push
+mkdir -p "$T/wt/scratch/notes"
+echo "only here" >"$T/wt/scratch/notes/todo.md"
+merged scratch
+add_wt busy push
+merged busy
+(cd "$T/wt/busy" && exec sleep 60) &
+busy_pid=$!
+sleep 0.2
+(cd "$T/main" && git sync >/dev/null 2>&1)
+kill "$busy_pid" 2>/dev/null
+check sync_removes_worktree_with_ignored_symlink "[ ! -e '$T/wt/link' ] && ! has_branch feat/link"
+check sync_removes_worktree_with_copy_of_main_file "[ ! -e '$T/wt/copied' ] && ! has_branch feat/copied"
+check sync_keeps_worktree_with_unique_ignored_file "[ -e '$T/wt/scratch/notes/todo.md' ] && has_branch feat/scratch"
+check sync_keeps_worktree_in_use "[ -d '$T/wt/busy' ] && has_branch feat/busy"
 
 echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]
