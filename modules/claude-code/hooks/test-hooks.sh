@@ -408,6 +408,12 @@ fi
 # A quote opened on an earlier line makes a later `<<EOF` plain text.
 expect 2 guard_multiline_quote_fake_heredoc_blocked $G "$(pre_json "$T/main" $'echo "\n<<EOF"\ngit commit -m x\nEOF')"
 
+# Seventh review: in $'...' a \' does not end the string, so the << inside
+# is text.
+expect 2 guard_ansi_c_quote_fake_heredoc_blocked $G "$(pre_json "$T/main" "echo \$'a\\'b <<EOF'
+git commit -m x
+EOF")"
+
 # A planted package.json at $HOME must not make all of home the jail's
 # writable project.
 mkdir -p "$T/fakehome/notes"

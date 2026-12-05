@@ -208,8 +208,9 @@ check_git() {
 }
 
 # ctx_after <context> <text>: the quoting context after reading <text>, as a
-# stack of q (single quotes), d (double quotes), s ($( substitution) and
-# p (plain parentheses); empty means top level. A `<<` only starts a heredoc
+# stack of q (single quotes), a ($'...' strings, where \' does not close),
+# d (double quotes), s ($( substitution) and p (plain parentheses); empty
+# means top level. A `<<` only starts a heredoc
 # at top level or inside a substitution, also one inside double quotes (the
 # usual `git commit -m "$(cat <<'EOF'` form).
 ctx_after() {
@@ -221,10 +222,21 @@ ctx_after() {
       if [ "$ch" = "'" ]; then c=${c%?}; fi
       continue
     fi
+    if [ "$top" = a ]; then
+      if [ "$ch" = "\\" ]; then
+        i=$((i + 1))
+      elif [ "$ch" = "'" ]; then
+        c=${c%?}
+      fi
+      continue
+    fi
     if [ "$ch" = "\\" ]; then
       i=$((i + 1))
     elif [ "$ch" = '$' ] && [ "${t:i+1:1}" = "(" ]; then
       c+=s
+      i=$((i + 1))
+    elif [ "$ch" = '$' ] && [ "${t:i+1:1}" = "'" ] && [ "$top" != d ]; then
+      c+=a
       i=$((i + 1))
     elif [ "$ch" = '"' ]; then
       if [ "$top" = d ]; then c=${c%?}; else c+=d; fi
@@ -264,7 +276,7 @@ while IFS= read -r line; do
     prefix=${line%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}
     at=$(ctx_after "$ctx" "$prefix")
     case ${at: -1} in
-      q | d) ;;
+      q | a | d) ;;
       *) term=$word ;;
     esac
   fi
