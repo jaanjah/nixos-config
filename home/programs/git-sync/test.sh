@@ -30,6 +30,7 @@ printf '.env\nnode_modules/\n.pre-commit-config.yaml\nnotes/\n' >"$T/main/.gitig
 git -C "$T/main" add a .gitignore
 git -C "$T/main" commit -q -m init
 git -C "$T/main" push -q -u origin main
+git -C "$T/main" remote set-head origin main
 
 # add_wt <name> [push]: worktree at $T/wt/<name> on feat/<name>, one commit.
 add_wt() {
@@ -85,7 +86,7 @@ check sync_keeps_live_branch_worktree "[ -d '$T/wt/live' ] && has_branch feat/li
 check sync_deletes_gone_branch_without_worktree "! has_branch feat/plain"
 check sync_removes_empty_parent "[ ! -e '$T/solo' ]"
 check sync_keeps_unmerged_gone_branch "[ -d '$T/wt/closed' ] && has_branch feat/closed"
-check sync_keeps_worktree_with_ignored_env "[ -e '$T/wt/envfile/.env' ] && has_branch feat/envfile"
+check sync_removes_worktree_with_ignored_files "[ ! -e '$T/wt/envfile' ] && ! has_branch feat/envfile"
 check sync_removes_worktree_with_only_regenerable_ignored "[ ! -e '$T/wt/deps' ] && ! has_branch feat/deps"
 check sync_main_on_default_branch "[ \"\$(git -C '$T/main' branch --show-current)\" = main ]"
 
@@ -109,8 +110,8 @@ merged other2
 check sync_with_alias_git_dir_exit0 "[ $? -eq 0 ]"
 check sync_with_alias_git_dir_removes_others "[ ! -e '$T/wt/other2' ]"
 
-# Worktrees are disposable: only what can't be restored, or what is in use,
-# keeps a merged one.
+# Worktrees are disposable: ignored files go with them; git itself keeps
+# dirty and locked ones.
 echo 'TOKEN=shared' >"$T/main/.env"
 add_wt link push
 ln -s /nix/store/nothing-pre-commit-config.json "$T/wt/link/.pre-commit-config.yaml"
@@ -122,17 +123,14 @@ add_wt scratch push
 mkdir -p "$T/wt/scratch/notes"
 echo "only here" >"$T/wt/scratch/notes/todo.md"
 merged scratch
-add_wt busy push
-merged busy
-(cd "$T/wt/busy" && exec sleep 60) &
-busy_pid=$!
-sleep 0.2
+add_wt pinned push
+git -C "$T/main" worktree lock "$T/wt/pinned"
+merged pinned
 (cd "$T/main" && git sync >/dev/null 2>&1)
-kill "$busy_pid" 2>/dev/null
 check sync_removes_worktree_with_ignored_symlink "[ ! -e '$T/wt/link' ] && ! has_branch feat/link"
 check sync_removes_worktree_with_copy_of_main_file "[ ! -e '$T/wt/copied' ] && ! has_branch feat/copied"
-check sync_keeps_worktree_with_unique_ignored_file "[ -e '$T/wt/scratch/notes/todo.md' ] && has_branch feat/scratch"
-check sync_keeps_worktree_in_use "[ -d '$T/wt/busy' ] && has_branch feat/busy"
+check sync_removes_worktree_with_unique_ignored_file "[ ! -e '$T/wt/scratch' ] && ! has_branch feat/scratch"
+check sync_keeps_locked_worktree "[ -d '$T/wt/pinned' ] && has_branch feat/pinned"
 
 echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]
