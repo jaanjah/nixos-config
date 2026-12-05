@@ -31,7 +31,24 @@
       noto-fonts-cjk-serif
       # Hopefully fix blurry üõöä characters in some fonts
       noto-fonts-lgc-plus
+      # Helvetica override target below; listed so the rule can't silently
+      # no-op if default font packages are ever turned off
+      liberation_ttf
     ];
+    # fontconfig's metric aliases resolve Helvetica to TeX Gyre Heros, whose
+    # tilde hints down to a flat bar at 13-14px, so õ reads as ö or ō on any
+    # site that asks for Helvetica. Liberation Sans has the same advance
+    # widths, so page layouts don't move.
+    fontconfig.localConf = ''
+      <?xml version="1.0"?>
+      <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+      <fontconfig>
+        <match target="pattern">
+          <test name="family" qual="any"><string>Helvetica</string></test>
+          <edit name="family" mode="prepend" binding="strong"><string>Liberation Sans</string></edit>
+        </match>
+      </fontconfig>
+    '';
   };
 
   nix = {
