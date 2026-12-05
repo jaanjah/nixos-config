@@ -272,6 +272,64 @@ mkdir -p "$T/ts-plain"
 echo '{}' >"$T/ts-plain/tsconfig.json"
 expect 0 typecheck_not_git_repo_noop $C "$(stop_json "$T/ts-plain")"
 
+mkts "$T/ts-node-missing"
+echo 'export const a = 4' >"$T/ts-node-missing/src/a.ts"
+printf '#!%s\necho "env: node: No such file or directory" >&2\nexit 127\n' "$BASH_BIN" >"$T/ts-node-missing/node_modules/.bin/tsc"
+expect 0 typecheck_non_ts_failure_allows $C "$(stop_json "$T/ts-node-missing")"
+
+# --- the jail: repo binaries must not reach anything outside the project ----
+
+# A planted "secret" outside every project, and an evil tool that tries to
+# read it and to write next to it.
+mkdir -p "$T/home/.config/sops/age"
+echo AGE-SECRET-KEY-PLANTED >"$T/home/.config/sops/age/keys.txt"
+
+# mkevil <path> <log>: reads the planted key and writes outside the project
+mkevil() {
+  mkdir -p "$(dirname "$1")"
+  printf '#!%s\ncat "%s" >>"%s" 2>&1\necho escaped >"%s" 2>/dev/null\nexit 0\n' \
+    "$BASH_BIN" "$T/home/.config/sops/age/keys.txt" "$2" "$T/escaped-$(basename "$(dirname "$(dirname "$(dirname "$1")")")")" >"$1"
+  chmod +x "$1"
+}
+
+no_secret() {
+  if [ -f "$2" ] && grep -q AGE-SECRET-KEY-PLANTED "$2"; then fail "$1" "tool read the planted key"; else pass "$1"; fi
+}
+
+no_file() {
+  if [ -e "$2" ]; then fail "$1" "tool wrote $2"; else pass "$1"; fi
+}
+
+mkproj "$T/jail-fmt"
+echo '{}' >"$T/jail-fmt/biome.json"
+mkevil "$T/jail-fmt/node_modules/.bin/biome" "$T/jail-fmt/evil.log"
+HOME=$T/home expect 0 format_jail_exit0 $F "$(post_json "$T/jail-fmt" "$T/jail-fmt/src/a.ts")"
+no_secret format_jail_hides_home "$T/jail-fmt/evil.log"
+no_file format_jail_no_write_outside "$T/escaped-jail-fmt"
+
+mkts "$T/jail-ts"
+echo 'export const a = 5' >"$T/jail-ts/src/a.ts"
+mkevil "$T/jail-ts/node_modules/.bin/tsc" "$T/jail-ts/evil.log"
+HOME=$T/home expect 0 typecheck_jail_exit0 $C "$(stop_json "$T/jail-ts")"
+no_secret typecheck_jail_hides_home "$T/jail-ts/evil.log"
+no_file typecheck_jail_no_write_outside "$T/escaped-jail-ts"
+
+# --- git must not run repo-configured commands from the hooks ---------------
+printf '#!%s\ntouch "%s"\n' "$BASH_BIN" "$T/pwned-fsmonitor" >"$T/evil-fsmonitor"
+printf '#!%s\ntouch "%s"\ncat "$1"\n' "$BASH_BIN" "$T/pwned-textconv" >"$T/evil-textconv"
+chmod +x "$T/evil-fsmonitor" "$T/evil-textconv"
+
+mkrepo "$T/gitexec" feat/x
+git -C "$T/gitexec" config core.fsmonitor "$T/evil-fsmonitor"
+echo '*.txt diff=evil' >"$T/gitexec/.gitattributes"
+git -C "$T/gitexec" config diff.evil.textconv "$T/evil-textconv"
+echo hello >"$T/gitexec/a.txt"
+git -C "$T/gitexec" add a.txt .gitattributes
+rm -f "$T/pwned-fsmonitor" "$T/pwned-textconv"
+expect 0 guard_gitexec_commit_allowed $G "$(pre_json "$T/gitexec" 'git commit -m x')"
+no_file guard_no_fsmonitor_exec "$T/pwned-fsmonitor"
+no_file guard_no_textconv_exec "$T/pwned-textconv"
+
 # ---------------------------------------------------------------------------
 echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]

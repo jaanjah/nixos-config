@@ -1,6 +1,13 @@
 # Claude Code hook scripts, built into the store so the managed settings can
 # reference them and nothing writable by the user can change them.
 { pkgs }:
+let
+  jail = pkgs.writeShellApplication {
+    name = "claude-jail";
+    runtimeInputs = [ pkgs.bubblewrap ];
+    text = builtins.readFile ./hooks/jail.sh;
+  };
+in
 {
   guard-git = pkgs.writeShellApplication {
     name = "claude-guard-git";
@@ -19,6 +26,7 @@
     runtimeInputs = with pkgs; [
       coreutils
       jq
+      jail
     ];
     text = builtins.readFile ./hooks/format.sh;
   };
@@ -29,6 +37,7 @@
       git
       gnugrep
       jq
+      jail
     ];
     text = builtins.readFile ./hooks/typecheck.sh;
   };

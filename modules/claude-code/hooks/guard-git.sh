@@ -9,6 +9,14 @@
 # hook never wedges a session. Plain pushes are left to the `git push` ask
 # rule.
 
+# Repo config can make git run commands: core.fsmonitor, and diff/filter
+# drivers that .gitattributes selects. Sandboxed commands can write those in
+# any repo below the working directory, and hooks run unsandboxed, so pin them
+# off for every git call here, gitleaks' included. The empty tree as attribute
+# source means no in-tree .gitattributes applies.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false
+export GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+
 block() {
   echo "guard-git: $1" >&2
   exit 2
