@@ -113,6 +113,28 @@ mkrepo "$T/secret-new" feat/x
 echo "token = \"$tok\"" >"$T/secret-new/new.txt"
 expect 2 guard_add_then_commit_untracked_secret_blocked $G "$(pre_json "$T/secret-new" 'git add new.txt && git commit -m x')" "$tok"
 
+# Third review: wrappers, shells, heredocs, unresolvable paths, symlinks.
+expect 2 guard_timeout_wrapper_force_push_blocked $G "$(pre_json "$T/feat" 'timeout 10 git push --force origin main')"
+expect 2 guard_sudo_wrapper_commit_on_main_blocked $G "$(pre_json "$T/main" 'sudo git commit -m x')"
+expect 2 guard_shell_c_chained_cd_blocked $G "$(pre_json "$T/feat" "bash -c 'cd $T/main && git commit -m x'")"
+expect 2 guard_unclosed_heredoc_commit_blocked $G "$(pre_json "$T/main" $'echo "<<EOF"\ngit commit -m x')"
+expect 2 guard_unresolved_cd_var_blocked $G "$(pre_json "$T/feat" 'cd $REPO && git commit -m x')"
+expect 2 guard_cd_dash_blocked $G "$(pre_json "$T/feat" 'cd - && git commit -m x')"
+expect 0 guard_pr_body_heredoc_allowed $G "$(pre_json "$T/feat" "gh pr create --body \"\$(cat <<'EOF'
+- git push over SSH works
+EOF
+)\"")"
+
+echo "token = \"$tok\"" >"$T/outside-secret.txt"
+mkrepo "$T/secret-link" feat/x
+ln -s "$T/outside-secret.txt" "$T/secret-link/link.txt"
+expect 0 guard_untracked_symlink_not_followed $G "$(pre_json "$T/secret-link" 'git commit -m x')"
+
+before=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'tmp.*' | wc -l)
+expect 2 guard_block_secret_again $G "$(pre_json "$T/secret-new" 'git add new.txt && git commit -m x')" "$tok"
+after=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'tmp.*' | wc -l)
+if [ "$after" -eq "$before" ]; then pass guard_block_cleans_tmp; else fail guard_block_cleans_tmp "$((after - before)) temp entries left behind"; fi
+
 mkrepo "$T/secret-ignored" feat/x
 echo .env >"$T/secret-ignored/.gitignore"
 git -C "$T/secret-ignored" add .gitignore
