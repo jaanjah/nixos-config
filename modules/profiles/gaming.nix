@@ -83,7 +83,6 @@ in
         cairo
         gdk-pixbuf
         glib
-        gtk2
         libcap
         libglvnd
         libICE
