@@ -469,6 +469,15 @@ expect 0 guard_first_commit_on_unborn_main_allowed $G "$(pre_json "$T/fresh" 'gi
 expect 0 guard_rg_search_on_main_allowed $G "$(pre_json "$T/main" "rg -n 'git commit' modules/")"
 expect 0 guard_grep_search_on_main_allowed $G "$(pre_json "$T/main" 'grep -rn "git push --force origin main" docs')"
 
+# Tenth review. Unknown commands that run git (not quote it) are checked;
+# text tools are not; the first-commit exemption is for repos with no refs.
+expect 2 guard_unknown_wrapper_strace_commit_on_main_blocked $G "$(pre_json "$T/main" 'strace -f git commit -m x')"
+expect 0 guard_echo_git_push_allowed $G "$(pre_json "$T/main" 'echo git push --force origin main')"
+expect 0 guard_unknown_cmd_quoted_pattern_allowed $G "$(pre_json "$T/main" "mytool --pattern 'git commit' src")"
+mkrepo "$T/unborn-main" feat/x
+git -C "$T/unborn-main" symbolic-ref HEAD refs/heads/main
+expect 2 guard_unborn_main_with_other_refs_blocked $G "$(pre_json "$T/unborn-main" 'git commit -m x')"
+
 # A planted package.json at $HOME must not make all of home the jail's
 # writable project.
 mkdir -p "$T/fakehome/notes"

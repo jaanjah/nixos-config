@@ -104,8 +104,10 @@ check_commit() {
   git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
   branch=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=""
-  # The first commit of a new repo has nowhere else to go.
-  if is_main "$branch" && git -C "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+  # The first commit of a new repo (no refs at all yet) has nowhere else to
+  # go; an unborn main next to other branches is not a new repo.
+  if is_main "$branch" && { git -C "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1 ||
+    [ -n "$(git -C "$dir" for-each-ref --count=1 2>/dev/null)" ]; }; then
     block "committing on '$branch' is not allowed; create a branch from origin/main first"
   fi
 
@@ -326,9 +328,11 @@ if grep -qE "$shell_re" <<<"$all" && grep -qE 'git.*(commit|push)' <<<"$all"; th
   block "run git commit/push directly, not through a shell -c or eval, so it can be checked"
 fi
 
-# Wrappers whose git runs as if called directly. Any other command that only
-# mentions git among its arguments (rg 'git commit', gh with a PR body) is
-# not running it.
+# Text tools only ever mention git (rg 'git commit', gh with a PR body).
+text_re='^(rg|grep|egrep|fgrep|ag|ack|gh|echo|printf|cat|less|more|head|tail|wc|sort|uniq|jq|bat|man|tldr)$'
+# Wrappers whose git runs as if called directly. Other commands are checked
+# when git is their first plain argument (strace -f git commit), not a quoted
+# pattern (mytool --pattern 'git commit').
 transparent_re='^(sudo|doas|timeout|stdbuf|ionice|taskset|chrt|caffeinate)$'
 # Wrappers that change where or whether git runs in ways this hook can't
 # model: refused for commit/push.
@@ -374,11 +378,23 @@ for line in "${lines[@]}"; do
         opaque=""
         [[ $exe =~ $opaque_re ]] && opaque=$exe
         grep -qE "$env_chdir_re" <<<"$seg" && opaque="env -C"
-        [ -n "$opaque" ] || [[ $exe =~ $transparent_re ]] || continue
+        if [ -z "$opaque" ] && [[ $exe =~ $text_re ]]; then
+          continue
+        fi
+        known=0
+        if [ -n "$opaque" ] || [[ $exe =~ $transparent_re ]]; then known=1; fi
         for ((k = i + 1; k < ${#w[@]}; k++)); do
-          word=$(unquote "${w[k]}")
+          raw=${w[k]}
+          word=$(unquote "$raw")
           if [ "${word##*/}" = git ]; then
-            check_git "$dir" "$env_bad" "$opaque" "${w[@]:k+1}"
+            if [ "$known" -eq 1 ] || [[ $raw != [\"\']* ]]; then
+              check_git "$dir" "$env_bad" "$opaque" "${w[@]:k+1}"
+            fi
+            break
+          fi
+          # Unknown commands: stop at the first argument that isn't an option
+          # or a number; git later on is data, not the command.
+          if [ "$known" -eq 0 ] && [[ $word != -* ]] && ! [[ $word =~ ^[0-9]+$ ]]; then
             break
           fi
         done
