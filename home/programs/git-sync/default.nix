@@ -4,6 +4,8 @@ pkgs.writeShellApplication {
   name = "git-sync";
   runtimeInputs = with pkgs; [
     coreutils
+    diffutils
+    findutils
     gawk
     git
     gnugrep
