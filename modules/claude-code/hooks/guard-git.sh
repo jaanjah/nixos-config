@@ -6,8 +6,9 @@
 # what follows), so it is a guard against mistakes, not a sandbox: a command
 # that writes a script and runs it gets past any string check. Forms it cannot
 # follow (shell -c, eval, --git-dir, GIT_DIR, cd to a path it can't resolve, an
-# unterminated heredoc) are refused for commit/push instead of guessed.
-# Anything else unexpected exits 0 so a broken hook never wedges a session.
+# unterminated heredoc) are refused for commit/push instead of guessed. A
+# secret scan that can't run blocks the commit; anything else unexpected
+# exits 0 so a broken hook never wedges a session.
 # Plain pushes are left to the `git push` ask rule.
 
 # Repo config can make git run commands: core.fsmonitor, and diff/filter
@@ -79,12 +80,20 @@ scan() {
   REPORTDIR=$(mktemp -d)
   [ "${#runner[@]}" -eq 0 ] || runner+=(--rw "$REPORTDIR")
   "${runner[@]}" gitleaks "$@" --redact --no-banner --log-level error --exit-code 42 \
-    --report-format json --report-path "$REPORTDIR/report.json" >/dev/null 2>&1 || rc=$?
-  if [ "$rc" -eq 42 ]; then
-    files=$(jq -r --arg strip "${SCAN_STRIP:-}" \
-      '[.[].File | ltrimstr($strip)] | unique | join(", ")' "$REPORTDIR/report.json" 2>/dev/null) || files="?"
-    block "gitleaks found a likely secret in $label changes ($files) in $top; remove it before committing"
-  fi
+    --report-format json --report-path "$REPORTDIR/report.json" >/dev/null 2>"$REPORTDIR/err" || rc=$?
+  case $rc in
+    0) ;;
+    42)
+      files=$(jq -r --arg strip "${SCAN_STRIP:-}" \
+        '[.[].File | ltrimstr($strip)] | unique | join(", ")' "$REPORTDIR/report.json" 2>/dev/null) || files="?"
+      block "gitleaks found a likely secret in $label changes ($files) in $top; remove it before committing"
+      ;;
+    *)
+      # Fail closed: a scan that can't run (a broken .gitleaks.toml, say)
+      # must not quietly let the commit through.
+      block "the secret scan of $label changes failed in $top (gitleaks exit $rc: $(tail -n 1 "$REPORTDIR/err" 2>/dev/null)); fix that before committing"
+      ;;
+  esac
   rm -rf "$REPORTDIR"
   REPORTDIR=""
 }
@@ -111,11 +120,11 @@ check_commit() {
   common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
   [ -z "$common" ] || common=$(realpath -e -- "$common" 2>/dev/null) || common=""
   # A .git file can point anywhere that looks like a git dir; only mount a
-  # real .git directory. Anything else stays unmounted, so the scan finds no
-  # repo and allows.
+  # real .git directory, and refuse the rest rather than skip their scan.
   case $common in
     "" | "$top"/*) ;;
     */.git) jail+=(--ro "$common") ;;
+    *) block "the git dir $common is outside the project and not a .git directory, so the secret scan can't run; commit from a normal clone or worktree" ;;
   esac
   scan "$top" staged "${jail[@]}" -- git --pre-commit --staged "$top"
   scan "$top" unstaged "${jail[@]}" -- git --pre-commit "$top"

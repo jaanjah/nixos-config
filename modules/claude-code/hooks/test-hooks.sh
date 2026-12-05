@@ -394,8 +394,18 @@ echo '*.txt diff=evil3' >"$T/sensitive/info/attributes"
 git -C "$T/sens-repo" config diff.evil3.textconv "$T/sensitive/evil-leak"
 echo hello >"$T/sens-repo/c.txt"
 git -C "$T/sens-repo" add c.txt
-expect 0 guard_sens_commit_allowed $G "$(pre_json "$T/sens-repo" 'git commit -m x')"
+expect 2 guard_sens_commit_blocked $G "$(pre_json "$T/sens-repo" 'git commit -m x')"
 no_file guard_common_dir_not_dot_git_not_mounted "$T/sens-repo/leak.txt"
+
+# Eighth review: a scan that can't run blocks instead of silently passing
+# (a broken .gitleaks.toml would otherwise switch the scan off).
+mkrepo "$T/badcfg" feat/x
+echo 'this is [not toml' >"$T/badcfg/.gitleaks.toml"
+git -C "$T/badcfg" add .gitleaks.toml
+git -C "$T/badcfg" commit -q -m cfg
+echo change >>"$T/badcfg/README"
+git -C "$T/badcfg" add README
+expect_err 2 guard_scan_failure_blocked $G "$(pre_json "$T/badcfg" 'git commit -m x')" "secret scan"
 
 # claude-jail itself refuses home and its ancestors for extra mounts too.
 mkdir -p "$T/jproj"
