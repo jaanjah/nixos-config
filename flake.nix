@@ -96,6 +96,26 @@
       };
 
       checks = forAllSystems (system: {
+        claude-hooks =
+          let
+            pkgs = nixpkgs.legacyPackages.${system};
+            hooks = import ./modules/claude-code/hooks.nix { inherit pkgs; };
+          in
+          pkgs.runCommand "claude-hooks-test"
+            {
+              nativeBuildInputs = builtins.attrValues hooks ++ [
+                pkgs.git
+                pkgs.gitleaks
+                pkgs.jq
+              ];
+            }
+            ''
+              export HOME=$TMPDIR
+              export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+              export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+              bash ${./modules/claude-code/hooks/test-hooks.sh}
+              touch $out
+            '';
         pre-commit-check = inputs.pre-commit-hooks.lib.${system}.run {
           src = ./.;
           hooks = {
