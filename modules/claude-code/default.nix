@@ -73,6 +73,10 @@ let
         "~/.cache/nix"
         "~/.npm"
         "~/.bun"
+        # Worktrees for AI work (~/worktrees/<repo>/<branch>), created and
+        # committed to from sessions started elsewhere. Their git data lives
+        # in the main checkout's .git, which stays outside this list.
+        "~/worktrees"
       ];
       network.allowedDomains = [
         "github.com"
