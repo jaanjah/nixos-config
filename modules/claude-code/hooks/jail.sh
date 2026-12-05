@@ -8,19 +8,37 @@
 # .git (hooks, config), .claude, .mcp.json and editor settings stay read-only.
 
 refuse() {
-  echo "claude-jail: refusing to jail with $1 writable" >&2
+  echo "claude-jail: refusing to mount $1" >&2
   exit 1
 }
 
-rw=$(realpath -e -- "$1" 2>/dev/null) || refuse "missing directory $1"
-shift
 home=$(realpath -m -- "${HOME:-/}")
-case $rw in
-  / | /nix | /nix/* | /tmp | /etc | /etc/* | /usr | /usr/*) refuse "$rw" ;;
-esac
-# Never home itself or anything above it: a planted package.json or repo at
-# ~ must not make all of home the "project".
-case $home/ in "$rw"/*) refuse "$rw" ;; esac
+
+# allowed <path>: the canonical path, unless it is a system path, home, or
+# above home (a planted package.json or .git file must not widen the jail).
+allowed() {
+  local p
+  p=$(realpath -e -- "$1" 2>/dev/null) || refuse "missing path $1"
+  case $p in
+    / | /nix | /nix/* | /tmp | /etc | /etc/* | /usr | /usr/*) refuse "$p" ;;
+  esac
+  case $home/ in "$p"/*) refuse "$p" ;; esac
+  printf '%s' "$p"
+}
+
+rw=$(allowed "$1") || exit 1
+shift
+extra=()
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --ro | --rw)
+      p=$(allowed "$2") || exit 1
+      if [ "$1" = --ro ]; then extra+=(--ro-bind "$p" "$p"); else extra+=(--bind "$p" "$p"); fi
+      shift 2
+      ;;
+    *) break ;;
+  esac
+done
 
 args=(
   --unshare-all
@@ -44,25 +62,13 @@ done
 for v in NIX_LD NIX_LD_LIBRARY_PATH; do
   [ -n "${!v:-}" ] && args+=(--setenv "$v" "${!v}")
 done
-args+=(--bind "$rw" "$rw")
+# Extra mounts first, then the project, then its protected entries, so no
+# later mount can make those writable again.
+args+=("${extra[@]}" --bind "$rw" "$rw")
 for x in .git .claude .mcp.json .vscode .idea; do
   if [ -e "$rw/$x" ] || [ -L "$rw/$x" ]; then
     args+=(--ro-bind "$rw/$x" "$rw/$x")
   fi
-done
-
-while [ "$#" -gt 0 ]; do
-  case $1 in
-    --ro)
-      args+=(--ro-bind "$2" "$2")
-      shift 2
-      ;;
-    --rw)
-      args+=(--bind "$2" "$2")
-      shift 2
-      ;;
-    *) break ;;
-  esac
 done
 args+=(--chdir "$rw")
 

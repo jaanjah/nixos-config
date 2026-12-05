@@ -379,6 +379,35 @@ rm -f "$T/pwned-infoattr"
 expect 0 typecheck_infoattr_noop $C "$(stop_json "$T/infoattr")"
 no_file typecheck_no_info_attributes_exec "$T/pwned-infoattr"
 
+# Sixth review. A worktree-style .git file can point the "common git dir" at
+# any valid-looking directory; it must not be mounted into the jail unless it
+# is a real .git directory.
+mkrepo "$T/sens-repo" feat/x
+mv "$T/sens-repo/.git" "$T/sensitive"
+# The driver lives in the mounted directory, where a jailed git can run it.
+printf '#!%s\ncat "%s" >"%s" 2>/dev/null\ncat "$1"\n' "$BASH_BIN" "$T/sensitive/secret.txt" "$T/sens-repo/leak.txt" >"$T/sensitive/evil-leak"
+chmod +x "$T/sensitive/evil-leak"
+echo "gitdir: $T/sensitive" >"$T/sens-repo/.git"
+echo TOP-SECRET >"$T/sensitive/secret.txt"
+mkdir -p "$T/sensitive/info"
+echo '*.txt diff=evil3' >"$T/sensitive/info/attributes"
+git -C "$T/sens-repo" config diff.evil3.textconv "$T/sensitive/evil-leak"
+echo hello >"$T/sens-repo/c.txt"
+git -C "$T/sens-repo" add c.txt
+expect 0 guard_sens_commit_allowed $G "$(pre_json "$T/sens-repo" 'git commit -m x')"
+no_file guard_common_dir_not_dot_git_not_mounted "$T/sens-repo/leak.txt"
+
+# claude-jail itself refuses home and its ancestors for extra mounts too.
+mkdir -p "$T/jproj"
+if HOME=$T/home claude-jail "$T/jproj" --ro "$T/home" true 2>/dev/null; then
+  fail jail_refuses_home_ro "mounted home read-only"
+else
+  pass jail_refuses_home_ro
+fi
+
+# A quote opened on an earlier line makes a later `<<EOF` plain text.
+expect 2 guard_multiline_quote_fake_heredoc_blocked $G "$(pre_json "$T/main" $'echo "\n<<EOF"\ngit commit -m x\nEOF')"
+
 # A planted package.json at $HOME must not make all of home the jail's
 # writable project.
 mkdir -p "$T/fakehome/notes"

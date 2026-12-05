@@ -12,6 +12,7 @@ let
   };
 in
 {
+  inherit jail;
   guard-git = pkgs.writeShellApplication {
     name = "claude-guard-git";
     runtimeInputs = with pkgs; [

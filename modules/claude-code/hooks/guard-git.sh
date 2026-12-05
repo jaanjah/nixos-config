@@ -109,7 +109,14 @@ check_commit() {
   # read-only.
   jail=(claude-jail "$top")
   common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
-  case $common in "" | "$top"/*) ;; *) jail+=(--ro "$common") ;; esac
+  [ -z "$common" ] || common=$(realpath -e -- "$common" 2>/dev/null) || common=""
+  # A .git file can point anywhere that looks like a git dir; only mount a
+  # real .git directory. Anything else stays unmounted, so the scan finds no
+  # repo and allows.
+  case $common in
+    "" | "$top"/*) ;;
+    */.git) jail+=(--ro "$common") ;;
+  esac
   scan "$top" staged "${jail[@]}" -- git --pre-commit --staged "$top"
   scan "$top" unstaged "${jail[@]}" -- git --pre-commit "$top"
   SCANDIR=$(mktemp -d)
@@ -200,20 +207,38 @@ check_git() {
   fi
 }
 
-# real_heredoc <text before the <<>: false when the << sits inside quotes,
-# except in a $( ) inside double quotes, where bash still reads a heredoc
-# (the usual `git commit -m "$(cat <<'EOF'` form).
-real_heredoc() {
-  local p=${1//\\\"/} dq sq
-  p=${p//\\\'/}
-  dq=${p//[^\"]/}
-  sq=${p//[^\']/}
-  [ $((${#sq} % 2)) -eq 0 ] || return 1
-  if [ $((${#dq} % 2)) -eq 1 ]; then
-    [[ ${p##*\"} == *\$\(* ]]
-    return
-  fi
-  return 0
+# ctx_after <context> <text>: the quoting context after reading <text>, as a
+# stack of q (single quotes), d (double quotes), s ($( substitution) and
+# p (plain parentheses); empty means top level. A `<<` only starts a heredoc
+# at top level or inside a substitution, also one inside double quotes (the
+# usual `git commit -m "$(cat <<'EOF'` form).
+ctx_after() {
+  local c=$1 t=$2 i ch top n=${#2}
+  for ((i = 0; i < n; i++)); do
+    ch=${t:i:1}
+    top=${c: -1}
+    if [ "$top" = q ]; then
+      if [ "$ch" = "'" ]; then c=${c%?}; fi
+      continue
+    fi
+    if [ "$ch" = "\\" ]; then
+      i=$((i + 1))
+    elif [ "$ch" = '$' ] && [ "${t:i+1:1}" = "(" ]; then
+      c+=s
+      i=$((i + 1))
+    elif [ "$ch" = '"' ]; then
+      if [ "$top" = d ]; then c=${c%?}; else c+=d; fi
+    elif [ "$top" != d ]; then
+      if [ "$ch" = "'" ]; then
+        c+=q
+      elif [ "$ch" = "(" ]; then
+        c+=p
+      elif [ "$ch" = ")" ] && [ -n "$c" ]; then
+        c=${c%?}
+      fi
+    fi
+  done
+  printf '%s' "$c"
 }
 
 # Join line continuations, then drop heredoc bodies (commit messages and the
@@ -222,6 +247,7 @@ cmd=${cmd//$'\\\n'/ }
 lines=()
 term=""
 dropped=""
+ctx=""
 while IFS= read -r line; do
   if [ -n "$term" ]; then
     if [ "${line#"${line%%[!$'\t']*}"}" = "$term" ]; then
@@ -236,8 +262,13 @@ while IFS= read -r line; do
   if [[ $line =~ (^|[^\<])\<\<-?[[:space:]]*[\"\']?([A-Za-z_][A-Za-z0-9_]*) ]]; then
     word=${BASH_REMATCH[2]}
     prefix=${line%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}
-    real_heredoc "$prefix" && term=$word
+    at=$(ctx_after "$ctx" "$prefix")
+    case ${at: -1} in
+      q | d) ;;
+      *) term=$word ;;
+    esac
   fi
+  ctx=$(ctx_after "$ctx" "$line")
 done <<<"$cmd"
 # A heredoc that never closes may be a quoted `<<` hiding real commands.
 if [ -n "$term" ] && grep -qE 'git.*(commit|push)' <<<"$dropped"; then
