@@ -14,6 +14,8 @@ let
     token=$(${pkgs.libsecret}/bin/secret-tool lookup service forgejo user "$user") || exit 0
     printf 'password=%s\n' "$token"
   '';
+
+  gitSync = import ./git-sync { inherit pkgs; };
 in
 {
   # TODO: Setup ssh config for different ssh keys for different project
@@ -25,7 +27,8 @@ in
         lg = "log --color --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit";
         please = "push --force-with-lease";
         rm-merged = "!git br | awk '$2 == \"[gone]\" { print $1 }' | xargs -r git branch -D";
-        sync = "!git switch $(git remote show origin | sed -n '/HEAD branch/s/.*: //p') && git pull --prune && git rm-merged";
+        # Also removes worktrees of merged branches; see ./git-sync.
+        sync = "!${gitSync}/bin/git-sync";
         br = "!git branch --format '%(refname:short) %(upstream:track)'";
       };
       commit = {

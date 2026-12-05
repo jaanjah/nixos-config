@@ -121,6 +121,24 @@
             };
           };
         };
+        git-sync =
+          let
+            pkgs = nixpkgs.legacyPackages.${system};
+          in
+          pkgs.runCommand "git-sync-test"
+            {
+              nativeBuildInputs = [
+                (import ./home/programs/git-sync { inherit pkgs; })
+                pkgs.git
+              ];
+            }
+            ''
+              export HOME=$TMPDIR
+              export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+              export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+              bash ${./home/programs/git-sync/test.sh}
+              touch $out
+            '';
       });
 
       # `nix develop` installs the hooks; run them manually with
