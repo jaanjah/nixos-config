@@ -45,10 +45,30 @@ let
     sandbox = {
       enabled = true;
       autoAllowBashIfSandboxed = true;
-      # Rootless Podman can't run inside the sandbox; it keeps today's access.
+      # These can't work sandboxed, so they run with the user's access, but
+      # through the regular permission flow (the auto-mode check) instead of
+      # auto-approval; the ask rules and guard-git still apply. Rootless
+      # Podman needs user namespaces. gh and fj read tokens from the keyring
+      # over D-Bus and nix talks to the daemon, both Unix sockets the sandbox
+      # blocks; allowing those sockets instead would hand every sandboxed
+      # process the keyring and an exfiltration path through the daemon. ssh
+      # rejects its config files when the sandbox shows root as nobody.
       # allowNestedUserNamespaces is deliberately not used: it lets sandboxed
       # code escape.
-      excludedCommands = [ "podman *" ];
+      excludedCommands = [
+        "podman *"
+        "gh *"
+        "fj *"
+        "nix *"
+        "nh *"
+        "git fetch"
+        "git fetch *"
+        "git pull"
+        "git pull *"
+        "git push"
+        "git push *"
+        "git ls-remote *"
+      ];
       filesystem.allowWrite = [
         "~/.cache/nix"
         "~/.npm"
