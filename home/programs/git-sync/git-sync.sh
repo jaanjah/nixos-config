@@ -9,6 +9,9 @@ here=$(git rev-parse --show-toplevel 2>/dev/null) || {
   exit 1
 }
 main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+# git exports GIT_DIR to `!` aliases; from a linked worktree it names that
+# worktree's git dir and would keep every command below working on it.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 cd "$main"
 
 default=$(git remote show origin | sed -n '/HEAD branch/s/.*: //p')

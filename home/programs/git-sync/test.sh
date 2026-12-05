@@ -19,6 +19,9 @@ check() {
 
 has_branch() { git -C "$T/main" show-ref --verify --quiet "refs/heads/$1"; }
 
+# Called the way people do: through a git alias, which sets GIT_DIR.
+git config --global alias.sync '!git-sync'
+
 # An origin with a main branch, and a clone at $T/main.
 git init -q --bare -b main "$T/origin.git"
 git clone -q "$T/origin.git" "$T/main" 2>/dev/null
@@ -73,7 +76,7 @@ git -C "$T/main" worktree add -q "$T/solo/only" -b feat/only
 git -C "$T/solo/only" push -q -u origin feat/only
 merged only
 
-(cd "$T/main" && git-sync >/dev/null 2>&1)
+(cd "$T/main" && git sync >/dev/null 2>&1)
 check sync_exit0 "[ $? -eq 0 ]"
 check sync_removes_gone_worktree "[ ! -e '$T/wt/gone' ] && ! has_branch feat/gone"
 check sync_keeps_dirty_gone_worktree "[ -e '$T/wt/dirty/wip' ] && has_branch feat/dirty"
@@ -92,10 +95,19 @@ add_wt here push
 merged here
 add_wt other push
 merged other
-(cd "$T/wt/here" && git-sync >/dev/null 2>&1)
+(cd "$T/wt/here" && git sync >/dev/null 2>&1)
 check sync_from_worktree_exit0 "[ $? -eq 0 ]"
 check sync_from_worktree_removes_others "[ ! -e '$T/wt/other' ]"
 check sync_skips_current_worktree "[ -d '$T/wt/here' ] && has_branch feat/here"
+
+# git exports GIT_DIR (the worktree's own git dir) to `!` aliases run from a
+# linked worktree; sync must still work on the main checkout.
+add_wt aliased push
+add_wt other2 push
+merged other2
+(cd "$T/wt/aliased" && GIT_DIR="$(git rev-parse --absolute-git-dir)" git-sync >/dev/null 2>&1)
+check sync_with_alias_git_dir_exit0 "[ $? -eq 0 ]"
+check sync_with_alias_git_dir_removes_others "[ ! -e '$T/wt/other2' ]"
 
 echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]
