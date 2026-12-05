@@ -24,9 +24,9 @@ block() {
 }
 
 # Temp files are globals so the EXIT trap also cleans up after block().
-REPORT=""
+REPORTDIR=""
 SCANDIR=""
-trap 'rm -rf "$REPORT" "$SCANDIR"' EXIT
+trap 'rm -rf "$REPORTDIR" "$SCANDIR"' EXIT
 
 input=$(cat)
 cmd=$(jq -r '.tool_input.command // empty' <<<"$input" 2>/dev/null) || exit 0
@@ -66,25 +66,32 @@ is_main() {
   [ "$1" = main ] || [ "$1" = master ]
 }
 
-# scan <top> <label> <gitleaks args...>: block if gitleaks reports a leak.
+# scan <top> <label> <runner...> -- <gitleaks args...>: block if gitleaks
+# reports a leak. <runner> is empty, or claude-jail and its options.
 scan() {
-  local top=$1 label=$2 rc=0 files
+  local top=$1 label=$2 rc=0 files runner=()
   shift 2
-  REPORT=$(mktemp)
-  gitleaks "$@" --redact --no-banner --log-level error --exit-code 42 \
-    --report-format json --report-path "$REPORT" >/dev/null 2>&1 || rc=$?
+  while [ "$1" != -- ]; do
+    runner+=("$1")
+    shift
+  done
+  shift
+  REPORTDIR=$(mktemp -d)
+  [ "${#runner[@]}" -eq 0 ] || runner+=(--rw "$REPORTDIR")
+  "${runner[@]}" gitleaks "$@" --redact --no-banner --log-level error --exit-code 42 \
+    --report-format json --report-path "$REPORTDIR/report.json" >/dev/null 2>&1 || rc=$?
   if [ "$rc" -eq 42 ]; then
     files=$(jq -r --arg strip "${SCAN_STRIP:-}" \
-      '[.[].File | ltrimstr($strip)] | unique | join(", ")' "$REPORT" 2>/dev/null) || files="?"
+      '[.[].File | ltrimstr($strip)] | unique | join(", ")' "$REPORTDIR/report.json" 2>/dev/null) || files="?"
     block "gitleaks found a likely secret in $label changes ($files) in $top; remove it before committing"
   fi
-  rm -f "$REPORT"
-  REPORT=""
+  rm -rf "$REPORTDIR"
+  REPORTDIR=""
 }
 
 # check_commit <dir>
 check_commit() {
-  local dir=$1 top branch
+  local dir=$1 top branch common jail
   git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
   branch=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=""
@@ -95,8 +102,16 @@ check_commit() {
   # Everything the command could commit: staged and unstaged changes to
   # tracked files (pathspec commits, -a), and untracked files a preceding
   # `git add` in the same command could stage. Ignored files are skipped.
-  scan "$top" staged git --pre-commit --staged "$top"
-  scan "$top" unstaged git --pre-commit "$top"
+  #
+  # gitleaks' git scans run git diff, which repo config and
+  # $GIT_DIR/info/attributes can turn into running a command, so they run in
+  # claude-jail. A worktree's git dir lives outside it and is mounted
+  # read-only.
+  jail=(claude-jail "$top")
+  common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
+  case $common in "" | "$top"/*) ;; *) jail+=(--ro "$common") ;; esac
+  scan "$top" staged "${jail[@]}" -- git --pre-commit --staged "$top"
+  scan "$top" unstaged "${jail[@]}" -- git --pre-commit "$top"
   SCANDIR=$(mktemp -d)
   git -C "$top" ls-files -z --others --exclude-standard 2>/dev/null | head -z -n 2000 |
     while IFS= read -r -d '' f; do
@@ -104,7 +119,7 @@ check_commit() {
       [ -f "$top/$f" ] && [ ! -L "$top/$f" ] && printf '%s\0' "$f"
     done | (cd "$top" && xargs -0 -r cp -P --parents -t "$SCANDIR" 2>/dev/null) || true
   if [ -n "$(ls -A "$SCANDIR")" ]; then
-    SCAN_STRIP=$SCANDIR/ scan "$top" untracked dir --max-target-megabytes 5 "$SCANDIR"
+    SCAN_STRIP=$SCANDIR/ scan "$top" untracked -- dir --max-target-megabytes 5 "$SCANDIR"
   fi
   rm -rf "$SCANDIR"
   SCANDIR=""
@@ -144,10 +159,10 @@ check_push() {
   fi
 }
 
-# check_git <dir> <env-unsupported 0|1> <args after git...>
+# check_git <dir> <env-unsupported 0|1> <opaque wrapper or ""> <args after git...>
 check_git() {
-  local dir=$1 env_bad=$2 sub="" a i=0
-  shift 2
+  local dir=$1 env_bad=$2 opaque=$3 sub="" a i=0
+  shift 3
   local args=("$@") opt_bad=""
   while [ "$i" -lt "${#args[@]}" ]; do
     a=$(unquote "${args[i]}")
@@ -174,6 +189,7 @@ check_git() {
     commit | push) ;;
     *) return 0 ;;
   esac
+  [ -z "$opaque" ] || block "git $sub through $opaque can't be checked; run git directly"
   [ -z "$opt_bad" ] || block "git $sub with ${opt_bad%%=*} can't be checked; use cd or git -C instead"
   [ "$env_bad" -eq 0 ] || block "git $sub with GIT_DIR/GIT_WORK_TREE can't be checked; use cd or git -C instead"
   [ -n "$dir" ] || block "git $sub runs in a directory this hook can't resolve; cd to the repo by literal path or use git -C"
@@ -182,6 +198,22 @@ check_git() {
   else
     check_push "$dir" "${args[@]:i+1}"
   fi
+}
+
+# real_heredoc <text before the <<>: false when the << sits inside quotes,
+# except in a $( ) inside double quotes, where bash still reads a heredoc
+# (the usual `git commit -m "$(cat <<'EOF'` form).
+real_heredoc() {
+  local p=${1//\\\"/} dq sq
+  p=${p//\\\'/}
+  dq=${p//[^\"]/}
+  sq=${p//[^\']/}
+  [ $((${#sq} % 2)) -eq 0 ] || return 1
+  if [ $((${#dq} % 2)) -eq 1 ]; then
+    [[ ${p##*\"} == *\$\(* ]]
+    return
+  fi
+  return 0
 }
 
 # Join line continuations, then drop heredoc bodies (commit messages and the
@@ -202,7 +234,9 @@ while IFS= read -r line; do
   fi
   lines+=("$line")
   if [[ $line =~ (^|[^\<])\<\<-?[[:space:]]*[\"\']?([A-Za-z_][A-Za-z0-9_]*) ]]; then
-    term=${BASH_REMATCH[2]}
+    word=${BASH_REMATCH[2]}
+    prefix=${line%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}
+    real_heredoc "$prefix" && term=$word
   fi
 done <<<"$cmd"
 # A heredoc that never closes may be a quoted `<<` hiding real commands.
@@ -211,13 +245,21 @@ if [ -n "$term" ] && grep -qE 'git.*(commit|push)' <<<"$dropped"; then
 fi
 
 # Commands run through a shell -c or eval are strings this hook can't follow.
-shell_re='(^|[^[:alnum:]_./-])(bash|sh|zsh|dash|ksh|fish)[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*-[[:alnum:]]*c([[:space:]]|$)|(^|[;&|(]|[[:space:]])eval([[:space:]]|$)'
+# Checked over the whole command: the string may span lines.
+shell_re='(^|[^[:alnum:]_./-])(bash|sh|zsh|dash|ksh|fish)([[:space:]]+-{1,2}[[:alnum:]-]+)*[[:space:]]+-[[:alnum:]]*c([[:space:]]|$)|(^|[;&|(]|[[:space:]])eval([[:space:]]|$)'
+all=$(printf '%s\n' "${lines[@]}")
+if grep -qE "$shell_re" <<<"$all" && grep -qE 'git.*(commit|push)' <<<"$all"; then
+  block "run git commit/push directly, not through a shell -c or eval, so it can be checked"
+fi
+
+# Wrappers that change where or whether git runs in ways this hook can't
+# model. Others (sudo, timeout, gh with a body that mentions git) are checked
+# as if git ran directly.
+opaque_re='^(xargs|ssh|su|runuser|nix-shell|nix|flock|parallel|watch|script|setsid|chroot|unshare|nsenter|firejail|bwrap|systemd-run)$'
+env_chdir_re='(^|[[:space:]])env([[:space:]]+[^[:space:]]+)*[[:space:]]+(-C|--chdir|-S|--split-string)'
 
 dir=$cwd
 for line in "${lines[@]}"; do
-  if grep -qE "$shell_re" <<<"$line" && grep -qE 'git.*(commit|push)' <<<"$line"; then
-    block "run git commit/push directly, not through a shell -c or eval, so it can be checked"
-  fi
   # Split on shell operators. Quotes are not honoured, which can only cost a
   # spurious segment, never hide a real git invocation.
   while IFS= read -r seg; do
@@ -248,14 +290,17 @@ for line in "${lines[@]}"; do
         dir=""
         ;;
       git)
-        check_git "$dir" "$env_bad" "${w[@]:i+1}"
+        check_git "$dir" "$env_bad" "" "${w[@]:i+1}"
         ;;
       *)
-        # Wrappers such as sudo, timeout or xargs: check the git they run.
+        # Wrappers such as sudo or timeout: check the git they run.
+        opaque=""
+        [[ $exe =~ $opaque_re ]] && opaque=$exe
+        grep -qE "$env_chdir_re" <<<"$seg" && opaque="env -C"
         for ((k = i + 1; k < ${#w[@]}; k++)); do
           word=$(unquote "${w[k]}")
           if [ "${word##*/}" = git ]; then
-            check_git "$dir" "$env_bad" "${w[@]:k+1}"
+            check_git "$dir" "$env_bad" "$opaque" "${w[@]:k+1}"
             break
           fi
         done

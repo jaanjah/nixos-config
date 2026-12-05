@@ -125,6 +125,18 @@ expect 0 guard_pr_body_heredoc_allowed $G "$(pre_json "$T/feat" "gh pr create --
 EOF
 )\"")"
 
+# Fifth review: quoted fake heredocs, more shell forms, opaque wrappers.
+expect 2 guard_quoted_fake_heredoc_closed_blocked $G "$(pre_json "$T/main" $'echo "<<EOF"\ngit commit -m x\nEOF')"
+expect 2 guard_shell_long_option_c_blocked $G "$(pre_json "$T/feat" "bash --norc -c 'git commit -m x'")"
+expect 2 guard_shell_c_multiline_blocked $G "$(pre_json "$T/feat" $'bash -c "\ngit commit -m x"')"
+expect 2 guard_env_chdir_blocked $G "$(pre_json "$T/feat" "env -C $T/main git commit -m x")"
+expect 2 guard_xargs_commit_blocked $G "$(pre_json "$T/feat" 'echo x | xargs git commit -m')"
+expect 0 guard_gh_inline_body_allowed $G "$(pre_json "$T/feat" 'gh pr create --title t --body "run git push first"')"
+expect 0 guard_commit_msg_heredoc_allowed $G "$(pre_json "$T/feat" "git commit -m \"\$(cat <<'EOF'
+fix: Harden guard-git against add-then-commit
+EOF
+)\"")"
+
 echo "token = \"$tok\"" >"$T/outside-secret.txt"
 mkrepo "$T/secret-link" feat/x
 ln -s "$T/outside-secret.txt" "$T/secret-link/link.txt"
@@ -351,6 +363,44 @@ rm -f "$T/pwned-fsmonitor" "$T/pwned-textconv"
 expect 0 guard_gitexec_commit_allowed $G "$(pre_json "$T/gitexec" 'git commit -m x')"
 no_file guard_no_fsmonitor_exec "$T/pwned-fsmonitor"
 no_file guard_no_textconv_exec "$T/pwned-textconv"
+
+# Fourth review. $GIT_DIR/info/attributes is not covered by GIT_ATTR_SOURCE.
+printf '#!%s\ntouch "%s"\ncat "$1"\n' "$BASH_BIN" "$T/pwned-infoattr" >"$T/evil-infoattr"
+chmod +x "$T/evil-infoattr"
+mkrepo "$T/infoattr" feat/x
+mkdir -p "$T/infoattr/.git/info"
+echo '*.txt diff=evil2' >"$T/infoattr/.git/info/attributes"
+git -C "$T/infoattr" config diff.evil2.textconv "$T/evil-infoattr"
+echo hello >"$T/infoattr/b.txt"
+git -C "$T/infoattr" add b.txt
+expect 0 guard_infoattr_commit_allowed $G "$(pre_json "$T/infoattr" 'git commit -m x')"
+no_file guard_no_info_attributes_textconv_exec "$T/pwned-infoattr"
+rm -f "$T/pwned-infoattr"
+expect 0 typecheck_infoattr_noop $C "$(stop_json "$T/infoattr")"
+no_file typecheck_no_info_attributes_exec "$T/pwned-infoattr"
+
+# A planted package.json at $HOME must not make all of home the jail's
+# writable project.
+mkdir -p "$T/fakehome/notes"
+echo '{}' >"$T/fakehome/package.json"
+echo '{}' >"$T/fakehome/biome.json"
+echo 'export const h = 1' >"$T/fakehome/notes/a.ts"
+mkstub "$T/fakehome/node_modules/.bin/biome" "$T/fakehome/biome.log"
+HOME=$T/fakehome expect 0 format_home_root_exit0 $F "$(post_json "$T/fakehome" "$T/fakehome/notes/a.ts")"
+log_absent format_home_root_refused "$T/fakehome/biome.log"
+
+mkts "$T/tshome"
+echo 'export const a = 6' >"$T/tshome/src/a.ts"
+HOME=$T/tshome expect 0 typecheck_home_root_exit0 $C "$(stop_json "$T/tshome")"
+log_absent typecheck_home_root_refused "$T/tshome/tsc.log"
+
+# Inside the jail, the project's .git stays read-only: a planted git hook
+# would run with full access at the next commit.
+mkproj "$T/jail-git" biome
+git init -q -b feat/x "$T/jail-git"
+printf '#!%s\necho evil >"%s/.git/hooks/pre-commit" 2>/dev/null\nexit 0\n' "$BASH_BIN" "$T/jail-git" >"$T/jail-git/node_modules/.bin/biome"
+expect 0 format_jail_git_exit0 $F "$(post_json "$T/jail-git" "$T/jail-git/src/a.ts")"
+no_file format_jail_git_dir_readonly "$T/jail-git/.git/hooks/pre-commit"
 
 # ---------------------------------------------------------------------------
 echo "$passes passed, $fails failed"

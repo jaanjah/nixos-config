@@ -4,7 +4,10 @@
 let
   jail = pkgs.writeShellApplication {
     name = "claude-jail";
-    runtimeInputs = [ pkgs.bubblewrap ];
+    runtimeInputs = with pkgs; [
+      bubblewrap
+      coreutils
+    ];
     text = builtins.readFile ./hooks/jail.sh;
   };
 in
@@ -18,6 +21,7 @@ in
       gnugrep
       gnused
       jq
+      jail
     ];
     text = builtins.readFile ./hooks/guard-git.sh;
   };
