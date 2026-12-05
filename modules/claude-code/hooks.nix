@@ -7,6 +7,7 @@ let
     runtimeInputs = with pkgs; [
       bubblewrap
       coreutils
+      findutils
     ];
     text = builtins.readFile ./hooks/jail.sh;
   };

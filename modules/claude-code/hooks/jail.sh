@@ -5,7 +5,10 @@
 # sandboxed commands. Running them here gives them no network, an empty home
 # (no SSH or age keys, no keyring sockets), a cleared environment, and write
 # access to <project-dir> only, minus the files that would let them out later:
-# .git (hooks, config), .claude, .mcp.json and editor settings stay read-only.
+# .git (hooks, config), .claude, .mcp.json and editor settings stay read-only,
+# and the files Claude's deny rules hide (.env, secrets/, *.pem, *.key) are
+# masked. Only /nix/store is mounted: the nix daemon socket would let a tool
+# build a fixed-output derivation, which has network.
 
 refuse() {
   echo "claude-jail: refusing to mount $1" >&2
@@ -49,7 +52,7 @@ args=(
   --setenv HOME /tmp
   --setenv LANG C.UTF-8
   --setenv GIT_OPTIONAL_LOCKS 0
-  --ro-bind /nix /nix
+  --ro-bind /nix/store /nix/store
   --dev /dev
   --proc /proc
   --tmpfs /tmp
@@ -70,6 +73,11 @@ for x in .git .claude .mcp.json .vscode .idea; do
     args+=(--ro-bind "$rw/$x" "$rw/$x")
   fi
 done
+while IFS= read -r -d '' f; do
+  args+=(--ro-bind /dev/null "$f")
+done < <(find "$rw" \( -name node_modules -o -name .git \) -prune -o -type f \
+  \( -name .env -o -name '.env.*' -o -name '*.pem' -o -name '*.key' \) -print0 2>/dev/null)
+[ -d "$rw/secrets" ] && args+=(--tmpfs "$rw/secrets")
 args+=(--chdir "$rw")
 
 exec bwrap "${args[@]}" -- "$@"

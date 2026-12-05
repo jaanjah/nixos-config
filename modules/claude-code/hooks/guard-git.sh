@@ -35,8 +35,8 @@ cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null) || exit 0
 [ -n "$cmd" ] || exit 0
 [ -n "$cwd" ] || cwd=$PWD
 
-# Cheap exit for the common case: nothing that looks like commit or push.
-grep -qE 'commit|push' <<<"$cmd" || exit 0
+# Cheap exit for the common case: no git subcommand this hook checks.
+grep -qE 'commit|push|fetch|pull|ls-remote' <<<"$cmd" || exit 0
 
 # unquote <word>: drop quotes and backslashes.
 unquote() {
@@ -104,7 +104,8 @@ check_commit() {
   git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
   branch=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=""
-  if is_main "$branch"; then
+  # The first commit of a new repo has nowhere else to go.
+  if is_main "$branch" && git -C "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     block "committing on '$branch' is not allowed; create a branch from origin/main first"
   fi
 
@@ -175,6 +176,24 @@ check_push() {
   fi
 }
 
+# check_gitdir <dir> <subcommand>: refuse network git commands whose git dir
+# isn't the work tree's own .git or a worktree's real .git. These run outside
+# the sandbox, and a .git/commondir pointing elsewhere in the work tree would
+# make them run hooks a sandboxed command planted there.
+check_gitdir() {
+  local top common
+  top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 0
+  top=$(realpath -e -- "$top" 2>/dev/null) || return 0
+  common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+  common=$(realpath -e -- "$common" 2>/dev/null) || return 0
+  case $common in
+    "$top/.git") ;;
+    "$top"/*) block "git $2: the git dir is redirected to $common inside the work tree, where hooks could be planted; refusing" ;;
+    */.git) ;;
+    *) block "git $2: the git dir $common is not a .git directory; refusing" ;;
+  esac
+}
+
 # check_git <dir> <env-unsupported 0|1> <opaque wrapper or ""> <args after git...>
 check_git() {
   local dir=$1 env_bad=$2 opaque=$3 sub="" a i=0
@@ -202,18 +221,21 @@ check_git() {
     esac
   done
   case $sub in
-    commit | push) ;;
+    commit | push | fetch | pull | ls-remote) ;;
     *) return 0 ;;
   esac
   [ -z "$opaque" ] || block "git $sub through $opaque can't be checked; run git directly"
   [ -z "$opt_bad" ] || block "git $sub with ${opt_bad%%=*} can't be checked; use cd or git -C instead"
   [ "$env_bad" -eq 0 ] || block "git $sub with GIT_DIR/GIT_WORK_TREE can't be checked; use cd or git -C instead"
   [ -n "$dir" ] || block "git $sub runs in a directory this hook can't resolve; cd to the repo by literal path or use git -C"
-  if [ "$sub" = commit ]; then
-    check_commit "$dir"
-  else
-    check_push "$dir" "${args[@]:i+1}"
-  fi
+  case $sub in
+    commit) check_commit "$dir" ;;
+    push)
+      check_gitdir "$dir" push
+      check_push "$dir" "${args[@]:i+1}"
+      ;;
+    *) check_gitdir "$dir" "$sub" ;;
+  esac
 }
 
 # ctx_after <context> <text>: the quoting context after reading <text>, as a
@@ -304,9 +326,12 @@ if grep -qE "$shell_re" <<<"$all" && grep -qE 'git.*(commit|push)' <<<"$all"; th
   block "run git commit/push directly, not through a shell -c or eval, so it can be checked"
 fi
 
+# Wrappers whose git runs as if called directly. Any other command that only
+# mentions git among its arguments (rg 'git commit', gh with a PR body) is
+# not running it.
+transparent_re='^(sudo|doas|timeout|stdbuf|ionice|taskset|chrt|caffeinate)$'
 # Wrappers that change where or whether git runs in ways this hook can't
-# model. Others (sudo, timeout, gh with a body that mentions git) are checked
-# as if git ran directly.
+# model: refused for commit/push.
 opaque_re='^(xargs|ssh|su|runuser|nix-shell|nix|flock|parallel|watch|script|setsid|chroot|unshare|nsenter|firejail|bwrap|systemd-run)$'
 env_chdir_re='(^|[[:space:]])env([[:space:]]+[^[:space:]]+)*[[:space:]]+(-C|--chdir|-S|--split-string)'
 
@@ -349,6 +374,7 @@ for line in "${lines[@]}"; do
         opaque=""
         [[ $exe =~ $opaque_re ]] && opaque=$exe
         grep -qE "$env_chdir_re" <<<"$seg" && opaque="env -C"
+        [ -n "$opaque" ] || [[ $exe =~ $transparent_re ]] || continue
         for ((k = i + 1; k < ${#w[@]}; k++)); do
           word=$(unquote "${w[k]}")
           if [ "${word##*/}" = git ]; then

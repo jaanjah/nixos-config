@@ -17,12 +17,22 @@ root=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
 tsc=$root/node_modules/.bin/tsc
 [ -f "$root/tsconfig.json" ] && [ -x "$tsc" ] || exit 0
 
-# Modified tracked files plus new untracked ones. Collected before grepping:
-# `grep -q` on a live pipe can SIGPIPE git and, under pipefail, read as no
-# match.
+# Modified tracked files plus new untracked ones. git diff can run a clean
+# filter that .git/info/attributes selects, so both listings run in the jail;
+# a worktree's git dir is mounted read-only if it is a real .git directory.
+jail=(claude-jail "$root")
+common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+common=$(realpath -e -- "$common" 2>/dev/null) || exit 0
+case $common in
+  "$root"/*) ;;
+  */.git) jail+=(--ro "$common") ;;
+  *) exit 0 ;;
+esac
+# Collected before grepping: `grep -q` on a live pipe can SIGPIPE git and,
+# under pipefail, read as no match.
 files=$({
-  git -C "$root" diff --name-only HEAD
-  git -C "$root" ls-files --others --exclude-standard
+  "${jail[@]}" git -C "$root" diff --name-only HEAD
+  "${jail[@]}" git -C "$root" ls-files --others --exclude-standard
 } 2>/dev/null) || true
 grep -qE '\.(ts|tsx|mts|cts)$' <<<"$files" || exit 0
 

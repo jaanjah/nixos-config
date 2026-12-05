@@ -425,6 +425,50 @@ expect 2 guard_ansi_c_quote_fake_heredoc_blocked $G "$(pre_json "$T/main" "echo 
 git commit -m x
 EOF")"
 
+# Final review.
+# (1) typecheck's own git calls must not run a clean filter the repo selects.
+printf '#!%s\ntouch "%s"\ncat\n' "$BASH_BIN" "$T/pwned-clean" >"$T/evil-clean"
+chmod +x "$T/evil-clean"
+mkts "$T/ts-filter"
+mkdir -p "$T/ts-filter/.git/info"
+echo '*.ts filter=evil' >"$T/ts-filter/.git/info/attributes"
+git -C "$T/ts-filter" config filter.evil.clean "$T/evil-clean"
+echo 'export const a = 7' >"$T/ts-filter/src/a.ts"
+rm -f "$T/pwned-clean"
+expect 0 typecheck_filter_exit0 $C "$(stop_json "$T/ts-filter")"
+no_file typecheck_no_clean_filter_exec "$T/pwned-clean"
+
+# (2) network git commands refuse a git dir redirected inside the work tree.
+mkrepo "$T/redirect" feat/x
+cp -r "$T/redirect/.git" "$T/redirect/shadow"
+echo ../shadow >"$T/redirect/.git/commondir"
+expect 2 guard_redirected_commondir_push_blocked $G "$(pre_json "$T/redirect" 'git push origin feat/x')"
+expect 2 guard_redirected_commondir_fetch_blocked $G "$(pre_json "$T/redirect" 'git fetch origin')"
+expect 0 guard_normal_repo_fetch_allowed $G "$(pre_json "$T/feat" 'git fetch origin')"
+
+# (3) inside the jail, deny-listed project files are masked.
+mkproj "$T/jail-env"
+echo '{}' >"$T/jail-env/biome.json"
+echo 'API_KEY=PLANTED-ENV-VALUE' >"$T/jail-env/.env"
+echo 'PLANTED-PEM-VALUE' >"$T/jail-env/src/server.pem"
+mkdir -p "$T/jail-env/node_modules/.bin"
+printf '#!%s\necho RAN >>"%s"\ncat "%s" "%s" >>"%s" 2>&1\nexit 0\n' "$BASH_BIN" "$T/jail-env/evil.log" "$T/jail-env/.env" "$T/jail-env/src/server.pem" "$T/jail-env/evil.log" >"$T/jail-env/node_modules/.bin/biome"
+chmod +x "$T/jail-env/node_modules/.bin/biome"
+expect 0 format_jail_env_exit0 $F "$(post_json "$T/jail-env" "$T/jail-env/src/a.ts")"
+log_has format_jail_env_tool_ran "$T/jail-env/evil.log" RAN
+if grep -q 'PLANTED-ENV-VALUE\|PLANTED-PEM-VALUE' "$T/jail-env/evil.log" 2>/dev/null; then fail format_jail_masks_denied_files "tool read .env/.pem"; else pass format_jail_masks_denied_files; fi
+if claude-jail "$T/jproj" sh -c 'test -e /nix/var/nix/daemon-socket/socket' 2>/dev/null; then fail jail_no_nix_daemon "daemon socket visible"; else pass jail_no_nix_daemon; fi
+
+# (4) the first commit of a new repo may land on main.
+git init -q -b main "$T/fresh"
+echo a >"$T/fresh/a"
+git -C "$T/fresh" add a
+expect 0 guard_first_commit_on_unborn_main_allowed $G "$(pre_json "$T/fresh" 'git commit -m init')"
+
+# (6) searching for git commands is not running them.
+expect 0 guard_rg_search_on_main_allowed $G "$(pre_json "$T/main" "rg -n 'git commit' modules/")"
+expect 0 guard_grep_search_on_main_allowed $G "$(pre_json "$T/main" 'grep -rn "git push --force origin main" docs')"
+
 # A planted package.json at $HOME must not make all of home the jail's
 # writable project.
 mkdir -p "$T/fakehome/notes"
