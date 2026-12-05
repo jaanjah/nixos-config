@@ -115,7 +115,18 @@ in
       # @link https://github.com/Faugus/faugus-launcher
       faugus-launcher
       # From upstream's flake, not nixpkgs -- see the input in flake.nix.
-      inputs.deadlock-mod-manager.packages.${pkgs.stdenv.hostPlatform.system}.default
+      # nixpkgs' cargo hook now forces aws-lc-sys and libsqlite3-sys onto
+      # system libraries (AWS_LC_SYS_USE_SYSTEM, LIBSQLITE3_SYS_USE_PKG_CONFIG),
+      # which v2.3.0's flake doesn't provide. Upstream added both after v2.3.0;
+      # drop this override once the pinned tag is >= v2.4.0.
+      (inputs.deadlock-mod-manager.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs
+        (old: {
+          buildInputs = old.buildInputs ++ [
+            pkgs.aws-lc
+            pkgs.sqlite
+          ];
+        })
+      )
     ];
   };
 }
