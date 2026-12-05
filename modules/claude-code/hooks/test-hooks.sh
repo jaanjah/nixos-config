@@ -400,12 +400,13 @@ no_file guard_common_dir_not_dot_git_not_mounted "$T/sens-repo/leak.txt"
 # Eighth review: a scan that can't run blocks instead of silently passing
 # (a broken .gitleaks.toml would otherwise switch the scan off).
 mkrepo "$T/badcfg" feat/x
-echo 'this is [not toml' >"$T/badcfg/.gitleaks.toml"
+echo 'LEAKY-MARKER-31415 = [not toml' >"$T/badcfg/.gitleaks.toml"
 git -C "$T/badcfg" add .gitleaks.toml
 git -C "$T/badcfg" commit -q -m cfg
 echo change >>"$T/badcfg/README"
 git -C "$T/badcfg" add README
 expect_err 2 guard_scan_failure_blocked $G "$(pre_json "$T/badcfg" 'git commit -m x')" "secret scan"
+expect 2 guard_scan_failure_hides_tool_output $G "$(pre_json "$T/badcfg" 'git commit -m x')" LEAKY-MARKER
 
 # claude-jail itself refuses home and its ancestors for extra mounts too.
 mkdir -p "$T/jproj"
