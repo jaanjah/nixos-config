@@ -91,6 +91,35 @@ expect 0 guard_no_commits_feature_allowed $G "$(pre_json "$T/empty" 'git commit 
 
 expect 0 guard_non_git_command_allowed $G "$(pre_json "$T/main" 'ls -la')"
 
+# Evasions and false positives found by security review.
+expect 2 guard_chained_cd_on_main_blocked $G "$(pre_json "$T/plain" "cd $T && cd main && git commit -m x")"
+expect 0 guard_cd_to_feature_from_main_allowed $G "$(pre_json "$T/main" "cd $T/feat && git commit -m x")"
+expect 2 guard_quoted_git_on_main_blocked $G "$(pre_json "$T/main" '"git" commit -m x')"
+expect 2 guard_abs_path_git_on_main_blocked $G "$(pre_json "$T/main" '/run/current-system/sw/bin/git commit -m x')"
+expect 2 guard_git_dir_option_blocked $G "$(pre_json "$T/feat" "git --git-dir=$T/main/.git --work-tree=$T/main commit -m x")"
+expect 2 guard_env_git_dir_blocked $G "$(pre_json "$T/feat" "GIT_DIR=$T/main/.git git commit -m x")"
+expect 2 guard_shell_c_commit_blocked $G "$(pre_json "$T/feat" 'bash -c "git commit -m x"')"
+expect 2 guard_line_continuation_force_push_blocked $G "$(pre_json "$T/feat" $'git push \\\n  --force origin main')"
+expect 2 guard_quoted_plus_refspec_blocked $G "$(pre_json "$T/feat" 'git push origin "+main"')"
+expect 0 guard_heredoc_body_ignored $G "$(pre_json "$T/feat" "git commit -F - <<'EOF'
+cd $T/main && git commit -m y
+EOF")"
+
+mkrepo "$T/secret-path" feat/x
+echo "token = \"$tok\"" >>"$T/secret-path/README"
+expect 2 guard_pathspec_commit_unstaged_secret_blocked $G "$(pre_json "$T/secret-path" 'git commit README -m x')" "$tok"
+
+mkrepo "$T/secret-new" feat/x
+echo "token = \"$tok\"" >"$T/secret-new/new.txt"
+expect 2 guard_add_then_commit_untracked_secret_blocked $G "$(pre_json "$T/secret-new" 'git add new.txt && git commit -m x')" "$tok"
+
+mkrepo "$T/secret-ignored" feat/x
+echo .env >"$T/secret-ignored/.gitignore"
+git -C "$T/secret-ignored" add .gitignore
+git -C "$T/secret-ignored" commit -q -m ignore
+echo "TOKEN=$tok" >"$T/secret-ignored/.env"
+expect 0 guard_ignored_untracked_secret_allowed $G "$(pre_json "$T/secret-ignored" 'git commit -m x')"
+
 # --- shared helpers for format and typecheck --------------------------------
 
 # expect_err <code> <name> <bin> <json> <text stderr must contain>
