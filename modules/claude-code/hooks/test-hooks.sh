@@ -78,6 +78,11 @@ git -C "$T/alias" config alias.up '!git push --force origin main'
 git -C "$T/alias" config alias.hi '!echo hi'
 git -C "$T/alias" config alias.loop1 loop2
 git -C "$T/alias" config alias.loop2 loop1
+git -C "$T/alias" config alias.chain1 chain2
+git -C "$T/alias" config alias.chain2 status
+git -C "$T/alias" config alias.pf '!git please origin main'
+git -C "$T/alias" config alias.br "!git branch --format '%(refname:short) %(upstream:track)'"
+git -C "$T/alias" config alias.rmm "!git br | awk '\$2 == \"[gone]\" { print \$1 }' | xargs -r git branch -D"
 mkrepo "$T/alias-main" main
 git -C "$T/alias-main" config alias.ci commit
 expect 2 guard_alias_force_push_main_blocked $G "$(pre_json "$T/alias" 'git please origin main')"
@@ -86,9 +91,18 @@ expect 0 guard_alias_force_push_feature_allowed $G "$(pre_json "$T/alias" 'git p
 expect 2 guard_alias_commit_on_main_blocked $G "$(pre_json "$T/alias-main" 'git ci -m x')"
 expect 2 guard_shell_alias_push_blocked $G "$(pre_json "$T/alias" 'git up')"
 expect 0 guard_shell_alias_other_allowed $G "$(pre_json "$T/alias" 'git hi')"
-expect 0 guard_alias_loop_terminates $G "$(pre_json "$T/alias" 'git loop1')"
-expect 2 guard_alias_after_loop_still_checked $G "$(pre_json "$T/alias" 'git loop1; git please origin main')"
+expect 2 guard_alias_loop_blocked $G "$(pre_json "$T/alias" 'git loop1')"
+expect 0 guard_alias_chain_allowed $G "$(pre_json "$T/alias" 'git chain1; git please origin feat/x')"
+expect 2 guard_shell_alias_nested_alias_push_blocked $G "$(pre_json "$T/alias" 'git pf')"
+expect 0 guard_shell_alias_branch_allowed $G "$(pre_json "$T/alias" 'git br')"
+expect 0 guard_shell_alias_nested_branch_allowed $G "$(pre_json "$T/alias" 'git rmm')"
 expect 2 guard_inline_alias_blocked $G "$(pre_json "$T/alias" "git -c alias.x='push -f' x origin main")"
+expect 2 guard_inline_alias_uppercase_blocked $G "$(pre_json "$T/alias" "git -c ALIAS.x='push -f' x origin main")"
+expect 2 guard_config_env_alias_blocked $G "$(pre_json "$T/alias" 'git --config-env=alias.x=EVIL x origin main')"
+mkrepo "$T/alias-badcfg" feat/x
+printf '[broken\n' >>"$T/alias-badcfg/.git/config"
+expect 2 guard_alias_unreadable_config_blocked $G "$(pre_json "$T/alias-badcfg" 'git please origin main')"
+expect 2 guard_env_config_alias_blocked $G "$(pre_json "$T/alias" 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=push git x origin main')"
 
 mkrepo "$T/secret" feat/x
 echo "token = \"$tok\"" >"$T/secret/config.txt"

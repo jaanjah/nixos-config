@@ -197,7 +197,43 @@ check_gitdir() {
   esac
 }
 
-# check_git <dir> <env-unsupported 0|1> <opaque wrapper or ""> <args after git...>
+# inline_alias <name=value>: refuse a `-c`/`--config-env` that defines an
+# alias, whose expansion this hook can't look up. Config keys ignore case.
+inline_alias() {
+  local key=${1,,}
+  case ${key#"${key%%[![:space:]]*}"} in
+    alias.*) block "git -c alias.* defines a command this hook can't check; run git directly" ;;
+  esac
+}
+
+# alias_of <dir> <name>: set ALIAS to the alias's expansion (the last one
+# set, as git uses); status 1 when there is none. An unreadable config
+# blocks. Not called in $(...), where block would only leave the subshell.
+alias_of() {
+  local rc=0
+  ALIAS=$(git -C "$1" config --get "alias.$2" 2>/dev/null) || rc=$?
+  case $rc in
+    0) ;;
+    1) return 1 ;;
+    *) block "git $2: can't read git config to check for an alias; run git directly" ;;
+  esac
+}
+
+# check_shell_alias <dir> <depth> <body>: refuse a shell alias that runs git
+# commit or push, directly or through another alias it calls as `git <name>`.
+check_shell_alias() {
+  local dir=$1 depth=$2 body=$3 sub
+  [ "$depth" -lt 10 ] || block "git aliases nest too deep to check; run git directly"
+  if grep -qE '(^|[^[:alnum:]_-])(commit|push)([^[:alnum:]_-]|$)' <<<"$body"; then
+    block "a git shell alias runs git commit/push; run git directly"
+  fi
+  while IFS= read -r sub; do
+    alias_of "$dir" "$(unquote "$sub")" || continue
+    check_shell_alias "$dir" "$((depth + 1))" "git ${ALIAS#!}"
+  done < <(grep -oE '(^|[^[:alnum:]_-])git[[:space:]]+[^[:space:]|;&()]+' <<<"$body" | sed -E 's/.*git[[:space:]]+//')
+}
+
+# check_git <dir> <env flags: 1 GIT_DIR/GIT_WORK_TREE, 2 GIT_CONFIG_*> <opaque wrapper or ""> <args after git...>
 check_git() {
   local dir=$1 env_bad=$2 opaque=$3 sub="" a i=0 orig_dir=$1
   local depth=${ALIAS_DEPTH:-0}
@@ -210,11 +246,13 @@ check_git() {
         dir=$(resolve "${args[i + 1]:-.}" "$dir")
         i=$((i + 2))
         ;;
-      -c)
-        case $(unquote "${args[i + 1]:-}") in
-          alias.*) block "git -c alias.* defines a command this hook can't check; run git directly" ;;
-        esac
+      -c | --config-env)
+        inline_alias "$(unquote "${args[i + 1]:-}")"
         i=$((i + 2))
+        ;;
+      --config-env=*)
+        inline_alias "${a#--config-env=}"
+        i=$((i + 1))
         ;;
       --git-dir* | --work-tree*)
         opt_bad=$a
@@ -234,23 +272,22 @@ check_git() {
       # An alias runs another command under its own name (`please = push
       # --force-with-lease`), so check what it expands to. Without a
       # resolvable directory only global aliases are known.
-      local expansion exp
-      expansion=$(git -C "${dir:-/}" config --get "alias.$sub" 2>/dev/null) || return 0
-      if [[ $expansion == !* ]]; then
-        if grep -qE '(^|[^[:alnum:]_-])(commit|push)([^[:alnum:]_-]|$)' <<<"$expansion"; then
-          block "git $sub is a shell alias that runs git commit/push; run git directly"
-        fi
+      [ $((env_bad & 2)) -eq 0 ] || block "git $sub with GIT_CONFIG_* may run an alias this hook can't see; run git directly"
+      local exp
+      alias_of "${dir:-/}" "$sub" || return 0
+      [ "$depth" -lt 10 ] || block "git $sub nests aliases too deep to check; run git directly"
+      if [[ $ALIAS == !* ]]; then
+        check_shell_alias "${dir:-/}" "$((depth + 1))" "${ALIAS#!}"
         return 0
       fi
-      [ "$depth" -lt 10 ] || return 0
-      read -ra exp <<<"$expansion"
+      read -ra exp <<<"$ALIAS"
       ALIAS_DEPTH=$((depth + 1)) check_git "$orig_dir" "$env_bad" "$opaque" "${args[@]:0:i}" "${exp[@]}" "${args[@]:i+1}"
       return 0
       ;;
   esac
   [ -z "$opaque" ] || block "git $sub through $opaque can't be checked; run git directly"
   [ -z "$opt_bad" ] || block "git $sub with ${opt_bad%%=*} can't be checked; use cd or git -C instead"
-  [ "$env_bad" -eq 0 ] || block "git $sub with GIT_DIR/GIT_WORK_TREE can't be checked; use cd or git -C instead"
+  [ $((env_bad & 1)) -eq 0 ] || block "git $sub with GIT_DIR/GIT_WORK_TREE can't be checked; use cd or git -C instead"
   [ -n "$dir" ] || block "git $sub runs in a directory this hook can't resolve; cd to the repo by literal path or use git -C"
   case $sub in
     commit) check_commit "$dir" ;;
@@ -374,7 +411,10 @@ for line in "${lines[@]}"; do
     while [ "$i" -lt "${#w[@]}" ]; do
       word=$(unquote "${w[i]}")
       if [[ $word =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
-        case $word in GIT_DIR=* | GIT_WORK_TREE=*) env_bad=1 ;; esac
+        case $word in
+          GIT_DIR=* | GIT_WORK_TREE=*) env_bad=$((env_bad | 1)) ;;
+          GIT_CONFIG_PARAMETERS=* | GIT_CONFIG_COUNT=* | GIT_CONFIG_KEY_*=* | GIT_CONFIG_VALUE_*=*) env_bad=$((env_bad | 2)) ;;
+        esac
       elif [[ $word =~ ^(command|exec|env|nice|nohup|time|builtin)$ ]]; then
         :
       else
