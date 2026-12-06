@@ -16,6 +16,7 @@ in
     environment.systemPackages = with pkgs; [
       binutils
       bun
+      ccusage
       claude-code
       gh
       gnumake
