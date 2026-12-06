@@ -30,7 +30,7 @@ printf '.env\nnode_modules/\n.pre-commit-config.yaml\nnotes/\n' >"$T/main/.gitig
 git -C "$T/main" add a .gitignore
 git -C "$T/main" commit -q -m init
 git -C "$T/main" push -q -u origin main
-git -C "$T/main" remote set-head origin main
+# Cloned while empty, like a brand-new repo: no origin/HEAD until sync sets it.
 
 # add_wt <name> [push]: worktree at $T/wt/<name> on feat/<name>, one commit.
 add_wt() {
@@ -131,6 +131,12 @@ check sync_removes_worktree_with_ignored_symlink "[ ! -e '$T/wt/link' ] && ! has
 check sync_removes_worktree_with_copy_of_main_file "[ ! -e '$T/wt/copied' ] && ! has_branch feat/copied"
 check sync_removes_worktree_with_unique_ignored_file "[ ! -e '$T/wt/scratch' ] && ! has_branch feat/scratch"
 check sync_keeps_locked_worktree "[ -d '$T/wt/pinned' ] && has_branch feat/pinned"
+
+# A clone whose git dir lives elsewhere (--separate-git-dir): the main
+# checkout is not the git dir's parent folder.
+git clone -q --separate-git-dir="$T/sep.git" "$T/origin.git" "$T/sepclone" 2>/dev/null
+(cd "$T/sepclone" && git sync >/dev/null 2>&1)
+check sync_separate_git_dir_exit0 "[ $? -eq 0 ]"
 
 echo "$passes passed, $fails failed"
 [ "$fails" -eq 0 ]

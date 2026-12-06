@@ -5,6 +5,7 @@ pkgs.writeShellApplication {
   runtimeInputs = with pkgs; [
     coreutils
     git
+    gnused
   ];
   text = builtins.readFile ./git-sync.sh;
 }
