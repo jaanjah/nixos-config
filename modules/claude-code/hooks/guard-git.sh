@@ -35,8 +35,9 @@ cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null) || exit 0
 [ -n "$cmd" ] || exit 0
 [ -n "$cwd" ] || cwd=$PWD
 
-# Cheap exit for the common case: no git subcommand this hook checks.
-grep -qE 'commit|push|fetch|pull|ls-remote' <<<"$cmd" || exit 0
+# Cheap exit for the common case: no git at all. Any git command has to be
+# parsed, since an alias can hide a commit or push under another name.
+grep -qE 'git|commit|push|fetch|pull|ls-remote' <<<"$cmd" || exit 0
 
 # unquote <word>: drop quotes and backslashes.
 unquote() {
@@ -198,7 +199,8 @@ check_gitdir() {
 
 # check_git <dir> <env-unsupported 0|1> <opaque wrapper or ""> <args after git...>
 check_git() {
-  local dir=$1 env_bad=$2 opaque=$3 sub="" a i=0
+  local dir=$1 env_bad=$2 opaque=$3 sub="" a i=0 orig_dir=$1
+  local depth=${ALIAS_DEPTH:-0}
   shift 3
   local args=("$@") opt_bad=""
   while [ "$i" -lt "${#args[@]}" ]; do
@@ -209,6 +211,9 @@ check_git() {
         i=$((i + 2))
         ;;
       -c)
+        case $(unquote "${args[i + 1]:-}") in
+          alias.*) block "git -c alias.* defines a command this hook can't check; run git directly" ;;
+        esac
         i=$((i + 2))
         ;;
       --git-dir* | --work-tree*)
@@ -224,7 +229,24 @@ check_git() {
   done
   case $sub in
     commit | push | fetch | pull | ls-remote) ;;
-    *) return 0 ;;
+    "") return 0 ;;
+    *)
+      # An alias runs another command under its own name (`please = push
+      # --force-with-lease`), so check what it expands to. Without a
+      # resolvable directory only global aliases are known.
+      local expansion exp
+      expansion=$(git -C "${dir:-/}" config --get "alias.$sub" 2>/dev/null) || return 0
+      if [[ $expansion == !* ]]; then
+        if grep -qE '(^|[^[:alnum:]_-])(commit|push)([^[:alnum:]_-]|$)' <<<"$expansion"; then
+          block "git $sub is a shell alias that runs git commit/push; run git directly"
+        fi
+        return 0
+      fi
+      [ "$depth" -lt 10 ] || return 0
+      read -ra exp <<<"$expansion"
+      ALIAS_DEPTH=$((depth + 1)) check_git "$orig_dir" "$env_bad" "$opaque" "${args[@]:0:i}" "${exp[@]}" "${args[@]:i+1}"
+      return 0
+      ;;
   esac
   [ -z "$opaque" ] || block "git $sub through $opaque can't be checked; run git directly"
   [ -z "$opt_bad" ] || block "git $sub with ${opt_bad%%=*} can't be checked; use cd or git -C instead"

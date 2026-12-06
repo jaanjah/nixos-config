@@ -70,6 +70,26 @@ expect 2 guard_force_push_no_refspec_on_main_blocked $G "$(pre_json "$T/main" 'g
 expect 0 guard_force_push_feature_allowed $G "$(pre_json "$T/feat" 'git push --force origin feat/x')"
 expect 0 guard_plain_push_allowed $G "$(pre_json "$T/main" 'git push origin main')"
 
+# Aliases run a checked command under another name (git.nix's `please` is a
+# force-with-lease push).
+mkrepo "$T/alias" feat/x
+git -C "$T/alias" config alias.please 'push --force-with-lease'
+git -C "$T/alias" config alias.up '!git push --force origin main'
+git -C "$T/alias" config alias.hi '!echo hi'
+git -C "$T/alias" config alias.loop1 loop2
+git -C "$T/alias" config alias.loop2 loop1
+mkrepo "$T/alias-main" main
+git -C "$T/alias-main" config alias.ci commit
+expect 2 guard_alias_force_push_main_blocked $G "$(pre_json "$T/alias" 'git please origin main')"
+expect 2 guard_alias_with_C_force_push_main_blocked $G "$(pre_json "$T/plain" "git -C $T/alias please origin main")"
+expect 0 guard_alias_force_push_feature_allowed $G "$(pre_json "$T/alias" 'git please origin feat/x')"
+expect 2 guard_alias_commit_on_main_blocked $G "$(pre_json "$T/alias-main" 'git ci -m x')"
+expect 2 guard_shell_alias_push_blocked $G "$(pre_json "$T/alias" 'git up')"
+expect 0 guard_shell_alias_other_allowed $G "$(pre_json "$T/alias" 'git hi')"
+expect 0 guard_alias_loop_terminates $G "$(pre_json "$T/alias" 'git loop1')"
+expect 2 guard_alias_after_loop_still_checked $G "$(pre_json "$T/alias" 'git loop1; git please origin main')"
+expect 2 guard_inline_alias_blocked $G "$(pre_json "$T/alias" "git -c alias.x='push -f' x origin main")"
+
 mkrepo "$T/secret" feat/x
 echo "token = \"$tok\"" >"$T/secret/config.txt"
 git -C "$T/secret" add config.txt
