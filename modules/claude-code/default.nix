@@ -20,12 +20,19 @@ let
   settings = {
     permissions = {
       # With the sandbox on these also apply to Bash, not just the Read tool.
+      # The sandbox resolves symlinks below the working directory and masks
+      # their targets, so a pattern must not match a link to a system file:
+      # `*.pem` caught a container layer's cert.pem and masked the host's CA
+      # bundle, which broke TLS in every sandboxed command.
       deny = [
         "Read(./.env)"
         "Read(./.env.*)"
         "Read(./secrets/**)"
-        "Read(./**/*.pem)"
+        "Read(./**/*key*.pem)"
         "Read(./**/*.key)"
+        # sandbox.credentials below masks it for Bash only; Read, Glob and
+        # Grep run outside the sandbox and need this rule.
+        "Read(~/.config/sops/age/**)"
       ];
       ask = [
         # A retry outside the sandbox always prompts, even in auto mode.
