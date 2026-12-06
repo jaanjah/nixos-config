@@ -30,6 +30,9 @@ let
         "Read(./secrets/**)"
         "Read(./**/*key*.pem)"
         "Read(./**/*.key)"
+        # sandbox.credentials below masks it for Bash only; Read, Glob and
+        # Grep run outside the sandbox and need this rule.
+        "Read(~/.config/sops/age/**)"
       ];
       ask = [
         # A retry outside the sandbox always prompts, even in auto mode.
