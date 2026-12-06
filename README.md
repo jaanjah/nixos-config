@@ -71,16 +71,16 @@ Keep secrets out of shared modules. Put host-specific secret wiring in `hosts/<h
 
 ## Git hooks
 
-Setup Git hooks for this repo:
-
-```sh
-git config core.hooksPath .githooks
-```
-
-The pre-commit hook runs `nixfmt` and `deadnix`. The pre-push hook runs:
+`nix develop` installs the hooks from `flake.nix` (git-hooks.nix). The pre-commit hook runs `nixfmt` and `deadnix` from the Nix store, so it works without the dev shell and inside Claude Code's sandbox. The pre-push hook runs:
 
 ```sh
 nix flake check --no-write-lock-file
+```
+
+The hooks read a generated `.pre-commit-config.yaml`, which a fresh clone or worktree doesn't have yet. Create it once with:
+
+```sh
+nix develop -c true
 ```
 
 Run the hooks manually:
