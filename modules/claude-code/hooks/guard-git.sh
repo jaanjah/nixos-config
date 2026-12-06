@@ -198,11 +198,12 @@ check_gitdir() {
 }
 
 # inline_alias <name=value>: refuse a `-c`/`--config-env` that defines an
-# alias, whose expansion this hook can't look up. Config keys ignore case.
+# alias or includes a config file, which this hook can't look up. Config
+# keys ignore case.
 inline_alias() {
   local key=${1,,}
   case ${key#"${key%%[![:space:]]*}"} in
-    alias.*) block "git -c alias.* defines a command this hook can't check; run git directly" ;;
+    alias.* | include.* | includeif.*) block "git -c ${key%%.*}.* adds config this hook can't check; run git directly" ;;
   esac
 }
 
@@ -222,15 +223,30 @@ alias_of() {
 # check_shell_alias <dir> <depth> <body>: refuse a shell alias that runs git
 # commit or push, directly or through another alias it calls as `git <name>`.
 check_shell_alias() {
-  local dir=$1 depth=$2 body=$3 sub
+  local dir=$1 depth=$2 body=$3 rest words w k
   [ "$depth" -lt 10 ] || block "git aliases nest too deep to check; run git directly"
   if grep -qE '(^|[^[:alnum:]_-])(commit|push)([^[:alnum:]_-]|$)' <<<"$body"; then
     block "a git shell alias runs git commit/push; run git directly"
   fi
-  while IFS= read -r sub; do
-    alias_of "$dir" "$(unquote "$sub")" || continue
-    check_shell_alias "$dir" "$((depth + 1))" "git ${ALIAS#!}"
-  done < <(grep -oE '(^|[^[:alnum:]_-])git[[:space:]]+[^[:space:]|;&()]+' <<<"$body" | sed -E 's/.*git[[:space:]]+//')
+  # Each `git …` in the body: skip global options to the subcommand, and
+  # follow it if it is another alias.
+  while IFS= read -r rest; do
+    read -ra words <<<"$rest"
+    for ((k = 0; k < ${#words[@]}; k++)); do
+      w=$(unquote "${words[k]}")
+      case $w in
+        -c | --config-env) inline_alias "$(unquote "${words[k + 1]:-}")" && k=$((k + 1)) ;;
+        -C | --git-dir | --work-tree | --namespace | --exec-path) k=$((k + 1)) ;;
+        -*) ;;
+        *)
+          if alias_of "$dir" "$w"; then
+            check_shell_alias "$dir" "$((depth + 1))" "git ${ALIAS#!}"
+          fi
+          break
+          ;;
+      esac
+    done
+  done < <(grep -oE '(^|[^[:alnum:]_-])git([[:space:]][^|;&()]*)?' <<<"$body" | sed -E 's/^[^[:alnum:]_-]?git//')
 }
 
 # check_git <dir> <env flags: 1 GIT_DIR/GIT_WORK_TREE, 2 GIT_CONFIG_*> <opaque wrapper or ""> <args after git...>
@@ -413,7 +429,10 @@ for line in "${lines[@]}"; do
       if [[ $word =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
         case $word in
           GIT_DIR=* | GIT_WORK_TREE=*) env_bad=$((env_bad | 1)) ;;
-          GIT_CONFIG_PARAMETERS=* | GIT_CONFIG_COUNT=* | GIT_CONFIG_KEY_*=* | GIT_CONFIG_VALUE_*=*) env_bad=$((env_bad | 2)) ;;
+          # Each of these can define an alias or move the config files.
+          GIT_CONFIG_PARAMETERS=* | GIT_CONFIG_COUNT=* | GIT_CONFIG_KEY_*=* | GIT_CONFIG_VALUE_*=* | \
+            GIT_CONFIG=* | GIT_CONFIG_GLOBAL=* | GIT_CONFIG_SYSTEM=* | GIT_CONFIG_NOSYSTEM=* | \
+            HOME=* | XDG_CONFIG_HOME=*) env_bad=$((env_bad | 2)) ;;
         esac
       elif [[ $word =~ ^(command|exec|env|nice|nohup|time|builtin)$ ]]; then
         :

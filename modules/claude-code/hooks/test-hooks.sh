@@ -81,6 +81,7 @@ git -C "$T/alias" config alias.loop2 loop1
 git -C "$T/alias" config alias.chain1 chain2
 git -C "$T/alias" config alias.chain2 status
 git -C "$T/alias" config alias.pf '!git please origin main'
+git -C "$T/alias" config alias.pfc '!git -C . please origin main'
 git -C "$T/alias" config alias.br "!git branch --format '%(refname:short) %(upstream:track)'"
 git -C "$T/alias" config alias.rmm "!git br | awk '\$2 == \"[gone]\" { print \$1 }' | xargs -r git branch -D"
 mkrepo "$T/alias-main" main
@@ -98,6 +99,10 @@ expect 0 guard_shell_alias_branch_allowed $G "$(pre_json "$T/alias" 'git br')"
 expect 0 guard_shell_alias_nested_branch_allowed $G "$(pre_json "$T/alias" 'git rmm')"
 expect 2 guard_inline_alias_blocked $G "$(pre_json "$T/alias" "git -c alias.x='push -f' x origin main")"
 expect 2 guard_inline_alias_uppercase_blocked $G "$(pre_json "$T/alias" "git -c ALIAS.x='push -f' x origin main")"
+expect 2 guard_shell_alias_option_nested_push_blocked $G "$(pre_json "$T/alias" 'git pfc')"
+expect 2 guard_inline_include_blocked $G "$(pre_json "$T/alias" 'git -c include.path=/tmp/x.cfg x origin main')"
+expect 2 guard_env_home_alias_blocked $G "$(pre_json "$T/alias" 'HOME=/tmp/x git x origin main')"
+expect 2 guard_env_global_config_alias_blocked $G "$(pre_json "$T/alias" 'GIT_CONFIG_GLOBAL=/tmp/x.cfg git x origin main')"
 expect 2 guard_config_env_alias_blocked $G "$(pre_json "$T/alias" 'git --config-env=alias.x=EVIL x origin main')"
 mkrepo "$T/alias-badcfg" feat/x
 printf '[broken\n' >>"$T/alias-badcfg/.git/config"
