@@ -57,6 +57,13 @@ let
         "Bash(fj tag delete *)"
         "Bash(fj pr merge *)"
         "Bash(fj repo delete *)"
+        # The same on GitHub, and T3 Code's own merge tool.
+        "Bash(gh release create *)"
+        "Bash(gh release edit *)"
+        "Bash(gh release delete *)"
+        "Bash(gh pr merge *)"
+        "Bash(gh repo delete *)"
+        "mcp__t3-code__pull_request_merge"
       ];
     };
 
