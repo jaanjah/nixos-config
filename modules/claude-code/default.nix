@@ -80,6 +80,9 @@ let
         "~/.cache/nix"
         "~/.npm"
         "~/.bun"
+        # Clones of every project except nixos-config. Unlike ~/worktrees this
+        # includes each checkout's own .git.
+        "~/git"
         # Worktrees for AI work (~/worktrees/<repo>/<branch>), created and
         # committed to from sessions started elsewhere. Their git data lives
         # in the main checkout's .git, which stays outside this list.
