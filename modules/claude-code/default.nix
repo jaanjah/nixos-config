@@ -77,9 +77,6 @@ let
         "~/.cache/nix"
         "~/.npm"
         "~/.bun"
-        # prek (the git-hooks.nix pre-commit runner) keeps its lock and cache
-        # here; without it every commit in a hooked repo fails sandboxed.
-        "~/.cache/prek"
         # Clones of every project except nixos-config. Unlike ~/worktrees this
         # includes each checkout's own .git.
         "~/git"
