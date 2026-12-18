@@ -260,6 +260,9 @@ expect 2 guard_shell_long_option_c_blocked $G "$(pre_json "$T/feat" "bash --norc
 expect 2 guard_shell_c_multiline_blocked $G "$(pre_json "$T/feat" $'bash -c "\ngit commit -m x"')"
 expect 2 guard_env_chdir_blocked $G "$(pre_json "$T/feat" "env -C $T/main git commit -m x")"
 expect 2 guard_xargs_commit_blocked $G "$(pre_json "$T/feat" 'echo x | xargs git commit -m')"
+expect 2 guard_hc_exec_push_blocked $G "$(pre_json "$T/feat" 'hc exec "git push origin main"')"
+expect 2 guard_hc_send_commit_blocked $G "$(pre_json "$T/feat" 'hc send t2 "git commit -m x"')"
+expect 0 guard_hc_exec_status_allowed $G "$(pre_json "$T/feat" 'hc exec "git status"')"
 expect 0 guard_gh_inline_body_allowed $G "$(pre_json "$T/feat" 'gh pr create --title t --body "run git push first"')"
 expect 0 guard_commit_msg_heredoc_allowed $G "$(pre_json "$T/feat" "git commit -m \"\$(cat <<'EOF'
 fix: Harden guard-git against add-then-commit
