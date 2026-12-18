@@ -24,7 +24,6 @@ in
         copyFileContents.enable = true;
         experiments.enable = true;
         fixSpotifyEmbeds.enable = true;
-        fixYoutubeEmbeds.enable = true;
         imageZoom.enable = true;
         messageLogger.enable = true;
         noOnboardingDelay.enable = true;
@@ -39,7 +38,6 @@ in
         validReply.enable = true;
         validUser.enable = true;
         whoReacted.enable = true;
-        youtubeAdblock.enable = true;
       };
     };
   };
