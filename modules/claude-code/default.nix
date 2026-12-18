@@ -35,7 +35,11 @@ let
         "Read(~/.config/sops/age/**)"
         # mail-rules: the Proton Bridge password can read, move, delete and
         # send all mail, so only Jaan runs the CLIs that use it (`!` commands
-        # bypass these rules).
+        # bypass these rules). The command patterns are best effort: the real
+        # barrier is that the sandbox blocks the Secret Service socket and
+        # hides the Bridge's own files (sandbox.credentials below).
+        "Read(~/.config/protonmail/**)"
+        "Read(~/.local/share/protonmail/**)"
         "Bash(bun run census*)"
         "Bash(bun run sync-folders*)"
         "Bash(bun run backfill*)"
@@ -109,6 +113,15 @@ let
       credentials.files = [
         {
           path = "~/.config/sops/age";
+          mode = "deny";
+        }
+        # Proton Mail Bridge vault, TLS key and local mail cache.
+        {
+          path = "~/.config/protonmail";
+          mode = "deny";
+        }
+        {
+          path = "~/.local/share/protonmail";
           mode = "deny";
         }
       ];
