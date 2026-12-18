@@ -42,6 +42,12 @@ if [ -n "$agent" ]; then
     "$file"
 fi
 
+# prek (git-hooks.nix's hook runner) locks and caches under its home. The
+# default one is read-only in Claude Code's sandbox, and letting the sandbox
+# write it would let it plant hook environments your own commits then run, so
+# agent sessions get a separate one.
+export PREK_HOME=${PREK_HOME:-$HOME/.cache/prek-agent}
+
 # The repo's own hook gets the final message.
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
 hook="$common/hooks/commit-msg"

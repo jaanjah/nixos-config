@@ -69,11 +69,12 @@ check "trailers join the existing block" '[ "$(grep -c "^$" <<<"$msg")" -le 2 ]'
 
 # The repo's own hooks still run through core.hooksPath.
 mkdir -p .git/hooks
-printf '#!/bin/sh\ntouch "%s/pre-commit-ran"\n' "$T" >.git/hooks/pre-commit
+printf '#!/bin/sh\nprintf %%s "$PREK_HOME" >"%s/pre-commit-ran"\n' "$T" >.git/hooks/pre-commit
 printf '#!/bin/sh\ngrep -q blocked "$1" && exit 1\nexit 0\n' >.git/hooks/commit-msg
 chmod +x .git/hooks/pre-commit .git/hooks/commit-msg
 commit "chore: Hooks" >/dev/null
 check "repo pre-commit hook still runs" '[ -e "$T/pre-commit-ran" ]'
+check "repo hooks get the agent prek home" '[ "$(cat "$T/pre-commit-ran")" = "$HOME/.cache/prek-agent" ]'
 
 # A repo's own core.hooksPath loses to the one pinned in the environment.
 git config core.hooksPath .git/hooks
