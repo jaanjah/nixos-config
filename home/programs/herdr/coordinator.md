@@ -30,7 +30,7 @@ Pick the task class from the "Model routing" table in AGENTS.md, then start the 
 - Check `first_message.sent` in the output. If it is false the task was not sent: `hc read <name>` shows why, often a dialog that asks to trust the folder.
 - Run independent tasks in parallel. Two workers never write in the same checkout at once: give each its own worktree under `~/worktrees/<repo>/<branch>`.
 - Wait with one `hc wait --children all` (or `any`) per tool call. Never sleep or poll.
-- A worker that shows a dialog or is `blocked` waits for Jaan: a trust or permission prompt, or a question. Tell him which worker and what it asks. Do not answer for him.
+- A worker that shows a dialog or is `blocked` waits for Jaan: a trust or permission prompt, or a question. Tell Jaan which worker and what it asks. Do not answer for Jaan.
 - Read the result with `hc read <name>` before you describe it. A worker's report is a claim, not proof.
 - When Jaan has the result: `hc kill <name>`, then `hc rm <name>`. Only for terminals you started.
 
