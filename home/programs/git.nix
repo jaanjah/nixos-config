@@ -69,9 +69,11 @@ in
   # signed with a key of the agents' own: your key in ~/.ssh is hidden from
   # Claude Code's sandbox, so signing with it forced every commit outside the
   # sandbox. The agent key has no passphrase and signs commits only; never
-  # give it push or login rights. Create it once per machine, add the public
-  # key to allowed_signers below, and register it as a signing key on GitHub
-  # and Forgejo:
+  # give it push or login rights. Sandboxed code can read it, so a signature
+  # from it proves less than one from your key: allowed_signers accepts it for
+  # git only, and registering it on GitHub or Forgejo (which makes agent
+  # commits show as verified there) is a choice to make knowingly. Create it
+  # once per machine and add the public key to allowed_signers below:
   #   ssh-keygen -t ed25519 -N "" -f ~/.config/git/agent-signing/id_ed25519
   #
   # Claude Code: GIT_CONFIG_GLOBAL and FJ_USER in ~/.claude/settings.json.
@@ -113,6 +115,6 @@ in
   # Target of gpg.ssh.allowedSignersFile above.
   xdg.configFile."git/allowed_signers".text = ''
     jaanjahilo@outlook.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEebQ1uTuMl7PBX16i+zjVjGA+7dpUdVYkseY+YcPFk2 jaan-nixos-new
-    jaanjahilo@outlook.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIALcyzZPF2mRnCzwBllZDtKWFjqU08XVJ4Syg0AXjsxQ agent-signing@draakon
+    jaanjahilo@outlook.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIALcyzZPF2mRnCzwBllZDtKWFjqU08XVJ4Syg0AXjsxQ agent-signing@draakon
   '';
 }
