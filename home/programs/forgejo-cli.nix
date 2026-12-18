@@ -20,7 +20,13 @@ let
       trap 'rm -rf "$data"' EXIT
       printf '%s' "$token" \
         | XDG_DATA_HOME=$data ${pkgs.forgejo-cli}/bin/fj -H https://git.tailb30ba6.ts.net auth add-token >/dev/null
-      XDG_DATA_HOME=$data ${pkgs.forgejo-cli}/bin/fj -H https://git.tailb30ba6.ts.net "$@"
+      # A caller that names the host itself (T3 Code runs `fj --host <url>
+      # whoami`) must not get a second one: fj rejects a repeated --host.
+      host=(-H https://git.tailb30ba6.ts.net)
+      case "''${1:-}" in
+        -H | --host | --host=*) host=() ;;
+      esac
+      XDG_DATA_HOME=$data ${pkgs.forgejo-cli}/bin/fj "''${host[@]}" "$@"
     '';
   };
 in
