@@ -61,7 +61,8 @@ let
         "Bash(secret-tool *protonmail-bridge*)"
       ];
       # Herdr commands that only read or arrange the window. herdr-core starts
-      # programs outside the sandbox, so anything that starts a program or types
+      # programs outside the sandbox, past its credential masks and network
+      # allowlist, so anything that starts a program or types
       # into one (hc run/exec/send/keys/file, --argv, terminal.send_key, mod
       # checks) must stay off this list and keep the auto-mode check.
       allow = [
