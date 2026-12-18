@@ -65,7 +65,16 @@ in
 
   # The agents' global configs (GIT_CONFIG_GLOBAL): everything above, but
   # Forgejo pushes go as the agent's own user, and the agent hooks stamp each
-  # commit with its model and effort. Commits stay authored and signed as you.
+  # commit with its model and effort. Commits stay authored as you, but are
+  # signed with a key of the agents' own: your key in ~/.ssh is hidden from
+  # Claude Code's sandbox, so signing with it forced every commit outside the
+  # sandbox. The agent key has no passphrase and signs commits only; never
+  # give it push or login rights. Sandboxed code can read it, so a signature
+  # from it proves less than one from your key: allowed_signers accepts it for
+  # git only, and registering it on GitHub or Forgejo (which makes agent
+  # commits show as verified there) is a choice to make knowingly. Create it
+  # once per machine and add the public key to allowed_signers below:
+  #   ssh-keygen -t ed25519 -N "" -f ~/.config/git/agent-signing/id_ed25519
   #
   # Claude Code: GIT_CONFIG_GLOBAL and FJ_USER in ~/.claude/settings.json.
   xdg.configFile."git/claude.gitconfig".text = ''
@@ -75,6 +84,8 @@ in
       hooksPath = ${agentHooks}
     [credential "${forgejo}"]
       username = agent-claude
+    [user]
+      signingKey = ~/.config/git/agent-signing/id_ed25519
   '';
 
   # Codex: set both in ~/.codex/config.toml, which Codex rewrites itself, so
@@ -82,6 +93,11 @@ in
   #   [shell_environment_policy.set]
   #   GIT_CONFIG_GLOBAL = "/home/jaan/.config/git/codex.gitconfig"
   #   FJ_USER = "agent-codex"
+  #   GIT_CONFIG_COUNT = "1"
+  #   GIT_CONFIG_KEY_0 = "core.hooksPath"
+  #   GIT_CONFIG_VALUE_0 = "/home/jaan/.config/git/agent-hooks"
+  # The last three keep the agent hooks in repos that set core.hooksPath
+  # themselves; Claude Code gets them from modules/claude-code.
   xdg.configFile."git/codex.gitconfig".text = ''
     [include]
       path = ~/.config/git/config
@@ -89,10 +105,16 @@ in
       hooksPath = ${agentHooks}
     [credential "${forgejo}"]
       username = agent-codex
+    [user]
+      signingKey = ~/.config/git/agent-signing/id_ed25519
   '';
+
+  # A stable path to the agent hooks, for configs outside Nix (Codex).
+  xdg.configFile."git/agent-hooks".source = agentHooks;
 
   # Target of gpg.ssh.allowedSignersFile above.
   xdg.configFile."git/allowed_signers".text = ''
     jaanjahilo@outlook.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEebQ1uTuMl7PBX16i+zjVjGA+7dpUdVYkseY+YcPFk2 jaan-nixos-new
+    jaanjahilo@outlook.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIALcyzZPF2mRnCzwBllZDtKWFjqU08XVJ4Syg0AXjsxQ agent-signing@draakon
   '';
 }

@@ -12,12 +12,24 @@
 }:
 let
   hooks = import ./hooks.nix { inherit pkgs; };
+  agentGitHooks = import ../../home/programs/agent-git-hooks { inherit pkgs; };
   command = drv: name: {
     type = "command";
     command = "${drv}/bin/${name}";
   };
 
   settings = {
+    # Config from the environment outranks a repo's own, so the agent hooks
+    # (commit trailers, see home/programs/agent-git-hooks) also run where the
+    # repo sets core.hooksPath, and a repo can't turn on an fsmonitor command.
+    env = {
+      GIT_CONFIG_COUNT = "2";
+      GIT_CONFIG_KEY_0 = "core.hooksPath";
+      GIT_CONFIG_VALUE_0 = "${agentGitHooks}";
+      GIT_CONFIG_KEY_1 = "core.fsmonitor";
+      GIT_CONFIG_VALUE_1 = "false";
+    };
+
     permissions = {
       # With the sandbox on these also apply to Bash, not just the Read tool.
       # The sandbox resolves symlinks below the working directory and masks
@@ -98,6 +110,9 @@ let
         "~/.cache/nix"
         "~/.npm"
         "~/.bun"
+        # prek's home for sandboxed commits (PREK_HOME in the agent git
+        # hooks). Nothing that runs outside the sandbox reads it.
+        "~/.cache/prek-agent"
         # Clones of every project except nixos-config. Unlike ~/worktrees this
         # includes each checkout's own .git.
         "~/git"
