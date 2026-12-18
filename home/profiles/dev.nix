@@ -10,6 +10,7 @@ let
 in
 {
   imports = lib.optionals cfg.enable [
+    ../programs/herdr
     ../programs/uv.nix
     ../programs/zed
   ];
