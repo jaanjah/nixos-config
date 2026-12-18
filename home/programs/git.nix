@@ -91,6 +91,11 @@ in
   #   [shell_environment_policy.set]
   #   GIT_CONFIG_GLOBAL = "/home/jaan/.config/git/codex.gitconfig"
   #   FJ_USER = "agent-codex"
+  #   GIT_CONFIG_COUNT = "1"
+  #   GIT_CONFIG_KEY_0 = "core.hooksPath"
+  #   GIT_CONFIG_VALUE_0 = "/home/jaan/.config/git/agent-hooks"
+  # The last three keep the agent hooks in repos that set core.hooksPath
+  # themselves; Claude Code gets them from modules/claude-code.
   xdg.configFile."git/codex.gitconfig".text = ''
     [include]
       path = ~/.config/git/config
@@ -101,6 +106,9 @@ in
     [user]
       signingKey = ~/.config/git/agent-signing/id_ed25519
   '';
+
+  # A stable path to the agent hooks, for configs outside Nix (Codex).
+  xdg.configFile."git/agent-hooks".source = agentHooks;
 
   # Target of gpg.ssh.allowedSignersFile above.
   xdg.configFile."git/allowed_signers".text = ''
