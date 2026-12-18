@@ -60,6 +60,34 @@ let
         "Bash(bun src/cli/backfill.ts*)"
         "Bash(secret-tool *protonmail-bridge*)"
       ];
+      # Herdr commands that only read or arrange the window. herdr-core starts
+      # programs outside the sandbox, so anything that starts a program or types
+      # into one (hc run/exec/send/keys/file, --argv, terminal.send_key, mod
+      # checks) must stay off this list and keep the auto-mode check.
+      allow = [
+        "Bash(herdr-app ls)"
+        "Bash(herdr-app status)"
+        "Bash(herdr-app commands)"
+        "Bash(herdr-app do space.rename *)"
+        "Bash(herdr-app do space.move *)"
+        "Bash(herdr-app do space.select *)"
+        "Bash(herdr-app do tab.rename *)"
+        "Bash(herdr-app do tab.move *)"
+        "Bash(herdr-app do tab.select *)"
+        "Bash(herdr-app do pane.focus *)"
+        "Bash(herdr-app do pane.rename *)"
+        "Bash(herdr-app do pane.zoom *)"
+        "Bash(herdr-app do pane.resize *)"
+        "Bash(herdr-app do pane.swap *)"
+        "Bash(herdr-app do agent.focus *)"
+        "Bash(herdr-app do agent.select *)"
+        "Bash(hc ls *)"
+        "Bash(hc get *)"
+        "Bash(hc read *)"
+        "Bash(hc wait *)"
+        "Bash(hc templates)"
+        "Bash(hc machine ls *)"
+      ];
       ask = [
         "Bash(fj release create *)"
         "Bash(fj release edit *)"
@@ -88,7 +116,8 @@ let
       # Podman needs user namespaces. gh and fj read tokens from the keyring
       # over D-Bus and nix talks to the daemon, both Unix sockets the sandbox
       # blocks; allowing those sockets instead would hand every sandboxed
-      # process the keyring and an exfiltration path through the daemon. ssh
+      # process the keyring and an exfiltration path through the daemon. Herdr's
+      # herdr-app and hc talk to its window and core over Unix sockets too. ssh
       # rejects its config files when the sandbox shows root as nobody.
       # allowNestedUserNamespaces is deliberately not used: it lets sandboxed
       # code escape.
@@ -98,6 +127,8 @@ let
         "fj *"
         "nix *"
         "nh *"
+        "herdr-app *"
+        "hc *"
         "git fetch"
         "git fetch *"
         "git pull"
