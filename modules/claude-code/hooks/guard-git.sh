@@ -534,7 +534,7 @@ text_re='^(rg|grep|egrep|fgrep|ag|ack|gh|echo|printf|cat|less|more|head|tail|wc|
 transparent_re='^(sudo|doas|timeout|stdbuf|ionice|taskset|chrt|caffeinate)$'
 # Wrappers that change where or whether git runs in ways this hook can't
 # model: refused for commit/push.
-opaque_re='^(xargs|ssh|su|runuser|nix-shell|nix|flock|parallel|watch|script|setsid|chroot|unshare|nsenter|firejail|bwrap|systemd-run)$'
+opaque_re='^(xargs|ssh|hc|su|runuser|nix-shell|nix|flock|parallel|watch|script|setsid|chroot|unshare|nsenter|firejail|bwrap|systemd-run)$'
 env_chdir_re='(^|[[:space:]])env([[:space:]]+[^[:space:]]+)*[[:space:]]+(-C|--chdir|-S|--split-string)'
 
 dir=$cwd
