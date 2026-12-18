@@ -33,6 +33,8 @@ in
       # installed `claude`, so the managed settings, sandbox and hooks still
       # apply. Update it through nixpkgs, not the in-app updater.
       t3code
+
+      herdr-desktop
     ];
 
     home.sessionPath = [
