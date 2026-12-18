@@ -35,8 +35,6 @@ let
         "Read(~/.config/sops/age/**)"
       ];
       ask = [
-        # A retry outside the sandbox always prompts, even in auto mode.
-        "Bash(dangerouslyDisableSandbox:true)"
         "Bash(git push *)"
         "Bash(fj release create *)"
         "Bash(fj release edit *)"
