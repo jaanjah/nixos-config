@@ -35,7 +35,6 @@ let
         "Read(~/.config/sops/age/**)"
       ];
       ask = [
-        "Bash(git push *)"
         "Bash(fj release create *)"
         "Bash(fj release edit *)"
         "Bash(fj release delete *)"
