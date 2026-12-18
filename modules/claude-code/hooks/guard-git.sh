@@ -1,6 +1,9 @@
 # PreToolUse hook for Bash: blocks commits on main/master, any push to
 # main/master, and commits whose content gitleaks flags. Exit 2 blocks the
-# command and shows the stderr line to Claude.
+# command and shows the stderr line to Claude. It asks the user (a
+# permissionDecision of "ask" on stdout) before a push that publishes a tag,
+# deletes a remote branch, force-pushes a branch other than the current one or
+# goes to something that isn't a remote of the repo.
 #
 # The command is simulated segment by segment (cd changes the directory for
 # what follows), so it is a guard against mistakes, not a sandbox: a command
@@ -9,8 +12,9 @@
 # unterminated heredoc) are refused for commit/push instead of guessed. A
 # secret scan that can't run blocks the commit; anything else unexpected
 # exits 0 so a broken hook never wedges a session.
-# Pushes to other branches are not prompted for: work goes out on a branch and
-# main moves only through a merged PR.
+# Other pushes are not prompted for: work goes out on a branch and main moves
+# only through a merged PR. The real boundary for main is the server's branch
+# protection; this hook only knows the names main and master.
 
 # Repo config can make git run commands: core.fsmonitor, and diff/filter
 # drivers that .gitattributes selects. Sandboxed commands can write those in
@@ -23,6 +27,21 @@ export GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
 block() {
   echo "guard-git: $1" >&2
   exit 2
+}
+
+# ask <reason>: allow the command, but only after the user approves it. The
+# first reason wins; block() still overrides it.
+ASK=""
+ask() {
+  [ -n "$ASK" ] || ASK=$1
+}
+
+finish() {
+  if [ -n "$ASK" ]; then
+    jq -nc --arg reason "guard-git: $ASK" \
+      '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $reason}}'
+  fi
+  exit 0
 }
 
 # Temp files are globals so the EXIT trap also cleans up after block().
@@ -38,7 +57,7 @@ cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null) || exit 0
 
 # Cheap exit for the common case: no git at all. Any git command has to be
 # parsed, since an alias can hide a commit or push under another name.
-grep -qE 'git|commit|push|fetch|pull|ls-remote' <<<"$cmd" || exit 0
+grep -qE 'git|commit|push|fetch|pull|ls-remote' <<<"$cmd" || finish
 
 # unquote <word>: drop quotes and backslashes.
 unquote() {
@@ -146,37 +165,120 @@ check_commit() {
   SCANDIR=""
 }
 
-# check_push <dir> <args after push...>
+# check_push <dir> <args after push...>: block a push that reaches main or
+# master, or that this hook can't follow; ask for the ones named in the header.
 check_push() {
-  local dir=$1 branch w r dst force=0 to_main=0
+  local dir=$1 branch w r src dst del f force=0 forced=0 delete=0 to_main=0 skip=0
+  local remote remotes mode
   shift
   branch=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=""
   local positional=()
   for w in "$@"; do
     w=$(unquote "$w")
+    if [ "$skip" -eq 1 ]; then
+      skip=0
+      continue
+    fi
     case $w in
       --force | --force-with-lease | --force-with-lease=*) force=1 ;;
+      --all | --branches | --mirror) block "git push $w pushes every branch, main included; push one branch by name" ;;
+      --tags | --follow-tags) ask "git push $w publishes tags" ;;
+      --delete) delete=1 ;;
+      --repo | --repo=*)
+        ask "git push $w goes to a repository this hook can't check"
+        [ "$w" != --repo ] || skip=1
+        ;;
+      # Options whose value is the next word, not the remote.
+      -o | --push-option | --receive-pack | --exec) skip=1 ;;
       --*) ;;
-      -*f*) force=1 ;;
-      -*) ;;
+      -*)
+        [[ $w != *f* ]] || force=1
+        [[ $w != *d* ]] || delete=1
+        ;;
       *) positional+=("$w") ;;
     esac
   done
+  forced=$force
+  remote=${positional[0]:-}
+  if [ -n "$remote" ]; then
+    remotes=$(git -C "$dir" remote 2>/dev/null) || remotes=""
+    grep -qxF -- "$remote" <<<"$remotes" || ask "git push goes to $remote, which is not a remote of this repository"
+  fi
   local refspecs=("${positional[@]:1}")
-  for r in "${refspecs[@]}"; do
-    [[ $r == +* ]] && force=1
-    dst=${r#+}
-    dst=${dst##*:}
-    dst=${dst#refs/heads/}
-    if is_main "$dst" || { [ "$dst" = HEAD ] && is_main "$branch"; }; then
+  if [ "${#refspecs[@]}" -eq 0 ]; then
+    # Config decides what a push without refspecs sends.
+    if is_main "$branch"; then
       to_main=1
     fi
-  done
-  if [ "${#refspecs[@]}" -eq 0 ] && is_main "$branch"; then
-    to_main=1
+    mode=$(git -C "$dir" config --get push.default 2>/dev/null) || mode=""
+    case $mode in
+      matching) block "push.default=matching pushes main too; push one branch by name" ;;
+      upstream | tracking)
+        r=$(git -C "$dir" config --get "branch.$branch.merge" 2>/dev/null) || r=""
+        if is_main "${r#refs/heads/}"; then
+          to_main=1
+        fi
+        ;;
+    esac
+    while IFS= read -r r; do
+      [ -z "$r" ] || refspecs+=("$r")
+    done < <(git -C "$dir" config --get-regexp '^remote\..*\.push$' 2>/dev/null | cut -d' ' -f2-)
   fi
+  for r in "${refspecs[@]}"; do
+    if [ "$r" = tag ]; then
+      ask "git push publishes a tag"
+      continue
+    fi
+    case $r in
+      *'$'* | *'`'* | *'*'*) block "git push refspec '$r' can't be checked; name the branch literally" ;;
+    esac
+    f=$force
+    if [[ $r == +* ]]; then
+      f=1
+      forced=1
+      r=${r#+}
+    fi
+    case $r in
+      *:*)
+        src=${r%%:*}
+        dst=${r#*:}
+        ;;
+      *)
+        src=$r
+        dst=$r
+        ;;
+    esac
+    [ -n "$src$dst" ] || block "git push ':' pushes every matching branch, main included; push one branch by name"
+    [ -n "$dst" ] || block "git push refspec '$r' has no destination, so it can't be checked"
+    del=$delete
+    [ -n "$src" ] || del=1
+    case $dst in
+      HEAD | @) dst=$branch ;;
+    esac
+    # git also accepts heads/<name> and tags/<name> as a destination.
+    dst=${dst#refs/}
+    case $dst in
+      tags/*)
+        ask "git push publishes or changes the tag ${dst#tags/}"
+        continue
+        ;;
+      heads/*) dst=${dst#heads/} ;;
+    esac
+    if is_main "$dst"; then
+      to_main=1
+    fi
+    if [ -n "$src" ] && git -C "$dir" show-ref --verify --quiet "refs/tags/$src" 2>/dev/null &&
+      ! git -C "$dir" show-ref --verify --quiet "refs/heads/$src" 2>/dev/null; then
+      ask "git push publishes the tag $src"
+    fi
+    if [ "$del" -eq 1 ]; then
+      ask "git push deletes the remote branch $dst"
+    elif [ "$f" -eq 1 ] && [ "$dst" != "$branch" ]; then
+      ask "git push force-pushes $dst, which is not the current branch"
+    fi
+  done
   if [ "$to_main" -eq 1 ]; then
-    [ "$force" -eq 0 ] || block "force-pushing to main/master is not allowed"
+    [ "$forced" -eq 0 ] || block "force-pushing to main/master is not allowed"
     block "pushing to main/master is not allowed; push a branch and open a PR"
   fi
 }
@@ -207,6 +309,15 @@ inline_alias() {
   case ${key#"${key%%[![:space:]]*}"} in
     alias.* | include.* | includeif.*) block "git -c ${key%%.*}.* adds config this hook can't check; run git directly" ;;
   esac
+}
+
+# push_config <name=value>: whether a `-c` changes what a push sends or where.
+push_config() {
+  local key=${1,,}
+  case ${key#"${key%%[![:space:]]*}"} in
+    push.* | remote.* | branch.* | url.*) return 0 ;;
+  esac
+  return 1
 }
 
 # alias_of <dir> <name>: set ALIAS to the alias's expansion (the last one
@@ -256,7 +367,7 @@ check_git() {
   local dir=$1 env_bad=$2 opaque=$3 sub="" a i=0 orig_dir=$1
   local depth=${ALIAS_DEPTH:-0}
   shift 3
-  local args=("$@") opt_bad=""
+  local args=("$@") opt_bad="" cfg_push=""
   while [ "$i" -lt "${#args[@]}" ]; do
     a=$(unquote "${args[i]}")
     case $a in
@@ -266,10 +377,12 @@ check_git() {
         ;;
       -c | --config-env)
         inline_alias "$(unquote "${args[i + 1]:-}")"
+        ! push_config "$(unquote "${args[i + 1]:-}")" || cfg_push=1
         i=$((i + 2))
         ;;
       --config-env=*)
         inline_alias "${a#--config-env=}"
+        ! push_config "${a#--config-env=}" || cfg_push=1
         i=$((i + 1))
         ;;
       --git-dir* | --work-tree*)
@@ -310,6 +423,8 @@ check_git() {
   case $sub in
     commit) check_commit "$dir" ;;
     push)
+      [ -z "$cfg_push" ] || block "git push with -c push/remote/branch/url config can't be checked; run it without -c"
+      [ $((env_bad & 2)) -eq 0 ] || block "git push with GIT_CONFIG_* can't be checked; run it without them"
       check_gitdir "$dir" push
       check_push "$dir" "${args[@]:i+1}"
       ;;
@@ -486,4 +601,4 @@ for line in "${lines[@]}"; do
   done < <(sed -E 's/(&&|\|\||[;|&()])/\n/g' <<<"$line")
 done
 
-exit 0
+finish

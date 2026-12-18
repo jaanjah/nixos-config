@@ -37,6 +37,22 @@ pre_json() {
     '{hook_event_name: "PreToolUse", tool_name: "Bash", cwd: $cwd, tool_input: {command: $cmd}}'
 }
 
+# expect_ask <yes|no> <name> <bin> <json>: the hook exits 0, and does or
+# doesn't ask the user to approve the command
+expect_ask() {
+  local want=$1 name=$2 bin=$3 json=$4 out rc got=no
+  out=$(printf '%s' "$json" | "$bin" 2>/dev/null)
+  rc=$?
+  [[ $out != *'"permissionDecision":"ask"'* ]] || got=yes
+  if [ "$rc" -ne 0 ]; then
+    fail "$name" "exit $rc, want 0"
+  elif [ "$got" != "$want" ]; then
+    fail "$name" "asked: $got, want $want (stdout: $out)"
+  else
+    pass "$name"
+  fi
+}
+
 # mkrepo <dir> <branch>: repo with one commit on <branch>
 mkrepo() {
   git init -q -b "$2" "$1"
@@ -73,6 +89,66 @@ expect 2 guard_push_no_refspec_on_main_blocked $G "$(pre_json "$T/main" 'git pus
 expect 2 guard_push_head_to_main_blocked $G "$(pre_json "$T/main" 'git push origin HEAD')"
 expect 2 guard_push_refspec_to_main_blocked $G "$(pre_json "$T/feat" 'git push origin feat/x:main')"
 expect 0 guard_plain_push_feature_allowed $G "$(pre_json "$T/feat" 'git push -u origin feat/x')"
+
+# Every other way a push reaches main, or sends something this hook can't see.
+mkrepo "$T/push" feat/x
+git -C "$T/push" remote add origin "$T/origin.git"
+git -C "$T/push" tag v1
+git -C "$T/push" branch other
+expect 2 guard_push_at_on_main_blocked $G "$(pre_json "$T/main" 'git push origin @')"
+expect 2 guard_push_option_value_on_main_blocked $G "$(pre_json "$T/main" 'git push -o ci.skip origin')"
+expect 2 guard_push_receive_pack_value_on_main_blocked $G "$(pre_json "$T/main" 'git push --receive-pack x origin')"
+expect 2 guard_push_all_blocked $G "$(pre_json "$T/push" 'git push --all origin')"
+expect 2 guard_push_branches_blocked $G "$(pre_json "$T/push" 'git push --branches origin')"
+expect 2 guard_push_mirror_blocked $G "$(pre_json "$T/push" 'git push --mirror origin')"
+expect 2 guard_push_glob_refspec_blocked $G "$(pre_json "$T/push" "git push origin 'refs/heads/*:refs/heads/*'")"
+expect 2 guard_push_matching_refspec_blocked $G "$(pre_json "$T/push" 'git push origin :')"
+expect 2 guard_push_heads_main_blocked $G "$(pre_json "$T/push" 'git push origin feat/x:heads/main')"
+expect 2 guard_push_full_ref_main_blocked $G "$(pre_json "$T/push" 'git push origin HEAD:refs/heads/main')"
+expect 2 guard_push_delete_main_blocked $G "$(pre_json "$T/push" 'git push origin :main')"
+expect 2 guard_push_delete_flag_main_blocked $G "$(pre_json "$T/push" 'git push --delete origin main')"
+# shellcheck disable=SC2016
+expect 2 guard_push_variable_refspec_blocked $G "$(pre_json "$T/push" 'git push origin "feat/x:$b"')"
+# shellcheck disable=SC2016
+expect 2 guard_push_substitution_refspec_blocked $G "$(pre_json "$T/push" 'git push origin feat/x:$(echo main)')"
+expect 2 guard_push_inline_push_default_blocked $G "$(pre_json "$T/push" 'git -c push.default=upstream push')"
+expect 2 guard_push_inline_remote_push_blocked $G "$(pre_json "$T/push" 'git -c remote.origin.push=HEAD:refs/heads/main push')"
+expect 2 guard_push_env_config_blocked $G "$(pre_json "$T/push" 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=upstream git push')"
+mkrepo "$T/upstream" feat/x
+git -C "$T/upstream" config push.default upstream
+git -C "$T/upstream" config branch.feat/x.remote origin
+git -C "$T/upstream" config branch.feat/x.merge refs/heads/main
+expect 2 guard_push_upstream_main_blocked $G "$(pre_json "$T/upstream" 'git push')"
+mkrepo "$T/remotepush" feat/x
+git -C "$T/remotepush" config remote.origin.url "$T/origin.git"
+git -C "$T/remotepush" config remote.origin.push HEAD:refs/heads/main
+expect 2 guard_push_remote_push_config_main_blocked $G "$(pre_json "$T/remotepush" 'git push')"
+mkrepo "$T/matching" feat/x
+git -C "$T/matching" config push.default matching
+expect 2 guard_push_default_matching_blocked $G "$(pre_json "$T/matching" 'git push origin')"
+
+# Ordinary branch pushes run without a prompt.
+expect_ask no guard_push_feature_no_ask $G "$(pre_json "$T/push" 'git push -u origin feat/x')"
+expect_ask no guard_push_bare_feature_no_ask $G "$(pre_json "$T/push" 'git push')"
+expect_ask no guard_push_force_current_branch_no_ask $G "$(pre_json "$T/push" 'git push --force-with-lease origin feat/x')"
+expect_ask no guard_push_review_ref_no_ask $G "$(pre_json "$T/push" 'git push origin feat/x:refs/for/main')"
+expect_ask no guard_push_from_main_to_branch_no_ask $G "$(pre_json "$T/push" 'git push origin main:feat/y')"
+
+# Pushes the user approves first.
+expect_ask yes guard_push_tag_asks $G "$(pre_json "$T/push" 'git push origin v1')"
+expect_ask yes guard_push_tags_flag_asks $G "$(pre_json "$T/push" 'git push --tags origin')"
+expect_ask yes guard_push_tag_keyword_asks $G "$(pre_json "$T/push" 'git push origin tag v1')"
+expect_ask yes guard_push_to_tag_ref_asks $G "$(pre_json "$T/push" 'git push origin feat/x:refs/tags/v2')"
+expect_ask yes guard_push_delete_branch_asks $G "$(pre_json "$T/push" 'git push origin --delete other')"
+expect_ask yes guard_push_empty_source_delete_asks $G "$(pre_json "$T/push" 'git push origin :other')"
+expect_ask yes guard_push_force_other_branch_asks $G "$(pre_json "$T/push" 'git push --force origin other')"
+expect_ask yes guard_push_plus_other_branch_asks $G "$(pre_json "$T/push" 'git push origin +other')"
+expect_ask yes guard_push_url_asks $G "$(pre_json "$T/push" 'git push https://example.com/x.git feat/x')"
+expect_ask yes guard_push_unknown_remote_asks $G "$(pre_json "$T/push" 'git push elsewhere feat/x')"
+expect_ask yes guard_unsandboxed_bypass_git_asks $G "$(pre_json_mode "$T/push" 'git status' bypassPermissions true)"
+expect_ask no guard_unsandboxed_auto_no_ask $G "$(pre_json_mode "$T/push" 'ls' auto true)"
+expect_ask no guard_sandboxed_bypass_no_ask $G "$(pre_json_mode "$T/push" 'ls' bypassPermissions false)"
+expect 2 guard_unsandboxed_bypass_push_main_still_blocked $G "$(pre_json_mode "$T/push" 'git push origin main' bypassPermissions true)"
 
 # Aliases run a checked command under another name (git.nix's `please` is a
 # force-with-lease push).
