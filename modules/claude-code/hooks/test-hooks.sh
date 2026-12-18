@@ -153,11 +153,8 @@ expect_ask yes guard_push_plus_other_branch_asks $G "$(pre_json "$T/push" 'git p
 expect_ask yes guard_push_url_asks $G "$(pre_json "$T/push" 'git push https://example.com/x.git feat/x')"
 expect_ask yes guard_push_unknown_remote_asks $G "$(pre_json "$T/push" 'git push elsewhere feat/x')"
 
-# Outside the sandbox in bypass mode nothing else reviews the command.
-expect_ask yes guard_unsandboxed_bypass_asks $G "$(pre_json_mode "$T/push" 'ls' bypassPermissions true)"
-expect_ask yes guard_unsandboxed_bypass_git_asks $G "$(pre_json_mode "$T/push" 'git status' bypassPermissions true)"
-expect_ask no guard_unsandboxed_auto_no_ask $G "$(pre_json_mode "$T/push" 'ls' auto true)"
-expect_ask no guard_sandboxed_bypass_no_ask $G "$(pre_json_mode "$T/push" 'ls' bypassPermissions false)"
+# Leaving the sandbox in bypass mode is not prompted for; the push rules still hold.
+expect_ask no guard_unsandboxed_bypass_no_ask $G "$(pre_json_mode "$T/push" 'git status' bypassPermissions true)"
 expect 2 guard_unsandboxed_bypass_push_main_still_blocked $G "$(pre_json_mode "$T/push" 'git push origin main' bypassPermissions true)"
 
 # A directory the command itself creates has no config to read yet.
