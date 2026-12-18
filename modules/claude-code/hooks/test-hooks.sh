@@ -68,7 +68,11 @@ expect 2 guard_force_with_lease_main_blocked $G "$(pre_json "$T/feat" 'git push 
 expect 2 guard_plus_refspec_main_blocked $G "$(pre_json "$T/feat" 'git push origin +main')"
 expect 2 guard_force_push_no_refspec_on_main_blocked $G "$(pre_json "$T/main" 'git push --force')"
 expect 0 guard_force_push_feature_allowed $G "$(pre_json "$T/feat" 'git push --force origin feat/x')"
-expect 0 guard_plain_push_allowed $G "$(pre_json "$T/main" 'git push origin main')"
+expect 2 guard_plain_push_main_blocked $G "$(pre_json "$T/main" 'git push origin main')"
+expect 2 guard_push_no_refspec_on_main_blocked $G "$(pre_json "$T/main" 'git push')"
+expect 2 guard_push_head_to_main_blocked $G "$(pre_json "$T/main" 'git push origin HEAD')"
+expect 2 guard_push_refspec_to_main_blocked $G "$(pre_json "$T/feat" 'git push origin feat/x:main')"
+expect 0 guard_plain_push_feature_allowed $G "$(pre_json "$T/feat" 'git push -u origin feat/x')"
 
 # Aliases run a checked command under another name (git.nix's `please` is a
 # force-with-lease push).

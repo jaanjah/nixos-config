@@ -1,4 +1,4 @@
-# PreToolUse hook for Bash: blocks commits on main/master, force pushes to
+# PreToolUse hook for Bash: blocks commits on main/master, any push to
 # main/master, and commits whose content gitleaks flags. Exit 2 blocks the
 # command and shows the stderr line to Claude.
 #
@@ -9,7 +9,8 @@
 # unterminated heredoc) are refused for commit/push instead of guessed. A
 # secret scan that can't run blocks the commit; anything else unexpected
 # exits 0 so a broken hook never wedges a session.
-# Plain pushes are left to the `git push` ask rule.
+# Pushes to other branches are not prompted for: work goes out on a branch and
+# main moves only through a merged PR.
 
 # Repo config can make git run commands: core.fsmonitor, and diff/filter
 # drivers that .gitattributes selects. Sandboxed commands can write those in
@@ -174,8 +175,9 @@ check_push() {
   if [ "${#refspecs[@]}" -eq 0 ] && is_main "$branch"; then
     to_main=1
   fi
-  if [ "$force" -eq 1 ] && [ "$to_main" -eq 1 ]; then
-    block "force-pushing to main/master is not allowed"
+  if [ "$to_main" -eq 1 ]; then
+    [ "$force" -eq 0 ] || block "force-pushing to main/master is not allowed"
+    block "pushing to main/master is not allowed; push a branch and open a PR"
   fi
 }
 
