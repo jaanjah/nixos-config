@@ -141,6 +141,25 @@
             };
           };
         };
+        agent-git-hooks =
+          let
+            pkgs = nixpkgs.legacyPackages.${system};
+          in
+          pkgs.runCommand "agent-git-hooks-test"
+            {
+              nativeBuildInputs = [
+                pkgs.git
+                pkgs.jq
+              ];
+              HOOKS = import ./home/programs/agent-git-hooks { inherit pkgs; };
+            }
+            ''
+              export HOME=$TMPDIR
+              export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+              export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+              bash ${./home/programs/agent-git-hooks/test.sh}
+              touch $out
+            '';
         git-sync =
           let
             pkgs = nixpkgs.legacyPackages.${system};

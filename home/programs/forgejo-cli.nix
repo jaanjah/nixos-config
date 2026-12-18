@@ -3,7 +3,8 @@ let
   # fj keeps its token in a plaintext keys.json, one login per host. Instead,
   # each run seeds a throwaway one on tmpfs from KWallet (service=forgejo
   # user=<login>, same entries as the git credential helper in git.nix).
-  # FJ_USER picks the identity: ~/.claude/settings.json sets agent-claude.
+  # FJ_USER picks the identity: ~/.claude/settings.json sets agent-claude,
+  # ~/.codex/config.toml agent-codex (see git.nix).
   wrapper = pkgs.writeShellApplication {
     name = "fj";
     runtimeInputs = [ pkgs.coreutils ];

@@ -16,6 +16,7 @@ let
   '';
 
   gitSync = import ./git-sync { inherit pkgs; };
+  agentHooks = import ./agent-git-hooks { inherit pkgs; };
 in
 {
   # TODO: Setup ssh config for different ssh keys for different project
@@ -62,14 +63,32 @@ in
     };
   };
 
-  # Claude Code's global config (GIT_CONFIG_GLOBAL in ~/.claude/settings.json):
-  # everything above, but Forgejo pushes go as agent-claude. Commits stay
-  # authored and signed as you.
+  # The agents' global configs (GIT_CONFIG_GLOBAL): everything above, but
+  # Forgejo pushes go as the agent's own user, and the agent hooks stamp each
+  # commit with its model and effort. Commits stay authored and signed as you.
+  #
+  # Claude Code: GIT_CONFIG_GLOBAL and FJ_USER in ~/.claude/settings.json.
   xdg.configFile."git/claude.gitconfig".text = ''
     [include]
       path = ~/.config/git/config
+    [core]
+      hooksPath = ${agentHooks}
     [credential "${forgejo}"]
       username = agent-claude
+  '';
+
+  # Codex: set both in ~/.codex/config.toml, which Codex rewrites itself, so
+  # it isn't managed here:
+  #   [shell_environment_policy.set]
+  #   GIT_CONFIG_GLOBAL = "/home/jaan/.config/git/codex.gitconfig"
+  #   FJ_USER = "agent-codex"
+  xdg.configFile."git/codex.gitconfig".text = ''
+    [include]
+      path = ~/.config/git/config
+    [core]
+      hooksPath = ${agentHooks}
+    [credential "${forgejo}"]
+      username = agent-codex
   '';
 
   # Target of gpg.ssh.allowedSignersFile above.
