@@ -322,10 +322,16 @@ push_config() {
 
 # alias_of <dir> <name>: set ALIAS to the alias's expansion (the last one
 # set, as git uses); status 1 when there is none. An unreadable config
-# blocks. Not called in $(...), where block would only leave the subshell.
+# blocks. A directory that doesn't exist yet (one the same command creates)
+# can only have global aliases. Not called in $(...), where block would only
+# leave the subshell.
 alias_of() {
   local rc=0
-  ALIAS=$(git -C "$1" config --get "alias.$2" 2>/dev/null) || rc=$?
+  if [ -d "$1" ]; then
+    ALIAS=$(git -C "$1" config --get "alias.$2" 2>/dev/null) || rc=$?
+  else
+    ALIAS=$(git config --global --get "alias.$2" 2>/dev/null) || rc=$?
+  fi
   case $rc in
     0) ;;
     1) return 1 ;;

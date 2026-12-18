@@ -150,6 +150,9 @@ expect_ask no guard_unsandboxed_auto_no_ask $G "$(pre_json_mode "$T/push" 'ls' a
 expect_ask no guard_sandboxed_bypass_no_ask $G "$(pre_json_mode "$T/push" 'ls' bypassPermissions false)"
 expect 2 guard_unsandboxed_bypass_push_main_still_blocked $G "$(pre_json_mode "$T/push" 'git push origin main' bypassPermissions true)"
 
+# A directory the command itself creates has no config to read yet.
+expect 0 guard_new_directory_alias_lookup_allowed $G "$(pre_json "$T" "git init $T/fresh && git -C $T/fresh add .")"
+
 # Aliases run a checked command under another name (git.nix's `please` is a
 # force-with-lease push).
 mkrepo "$T/alias" feat/x
