@@ -110,9 +110,8 @@ let
         "~/.cache/nix"
         "~/.npm"
         "~/.bun"
-        # prek's home for agent sessions (PREK_HOME in the agent git hooks),
-        # so commits in hooked repos work sandboxed. Your own shell never
-        # reads it.
+        # prek's home for sandboxed commits (PREK_HOME in the agent git
+        # hooks). Nothing that runs outside the sandbox reads it.
         "~/.cache/prek-agent"
         # Clones of every project except nixos-config. Unlike ~/worktrees this
         # includes each checkout's own .git.

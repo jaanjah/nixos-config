@@ -5,9 +5,14 @@
 # through GIT_CONFIG_COUNT in their environment.
 # prek (git-hooks.nix's hook runner) locks and caches under its home. The
 # default one is read-only in Claude Code's sandbox, and letting the sandbox
-# write it would let it plant hook environments your own commits then run, so
-# agent sessions get a separate one.
-export PREK_HOME=${PREK_HOME:-$HOME/.cache/prek-agent}
+# write it would let it plant hook environments your own commits then run. So
+# inside the sandbox prek gets a home of its own, and outside it (a push or
+# fetch, which the sandbox excludes) the default one, which sandboxed code
+# can't have touched. An inherited PREK_HOME is not trusted either way.
+unset PREK_HOME
+if ! { mkdir -p "$HOME/.cache/prek" && [ -w "$HOME/.cache/prek" ]; } 2>/dev/null; then
+  export PREK_HOME=$HOME/.cache/prek-agent
+fi
 name=$(basename "$0")
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
 hook="$common/hooks/$name"
