@@ -37,6 +37,13 @@ pre_json() {
     '{hook_event_name: "PreToolUse", tool_name: "Bash", cwd: $cwd, tool_input: {command: $cmd}}'
 }
 
+# pre_json_mode <cwd> <cmd> <permission mode> <unsandboxed: true|false>
+pre_json_mode() {
+  jq -nc --arg cwd "$1" --arg cmd "$2" --arg mode "$3" --argjson unsandboxed "$4" \
+    '{hook_event_name: "PreToolUse", tool_name: "Bash", cwd: $cwd, permission_mode: $mode,
+      tool_input: {command: $cmd, dangerouslyDisableSandbox: $unsandboxed}}'
+}
+
 # expect_ask <yes|no> <name> <bin> <json>: the hook exits 0, and does or
 # doesn't ask the user to approve the command
 expect_ask() {
@@ -145,6 +152,9 @@ expect_ask yes guard_push_force_other_branch_asks $G "$(pre_json "$T/push" 'git 
 expect_ask yes guard_push_plus_other_branch_asks $G "$(pre_json "$T/push" 'git push origin +other')"
 expect_ask yes guard_push_url_asks $G "$(pre_json "$T/push" 'git push https://example.com/x.git feat/x')"
 expect_ask yes guard_push_unknown_remote_asks $G "$(pre_json "$T/push" 'git push elsewhere feat/x')"
+
+# Outside the sandbox in bypass mode nothing else reviews the command.
+expect_ask yes guard_unsandboxed_bypass_asks $G "$(pre_json_mode "$T/push" 'ls' bypassPermissions true)"
 expect_ask yes guard_unsandboxed_bypass_git_asks $G "$(pre_json_mode "$T/push" 'git status' bypassPermissions true)"
 expect_ask no guard_unsandboxed_auto_no_ask $G "$(pre_json_mode "$T/push" 'ls' auto true)"
 expect_ask no guard_sandboxed_bypass_no_ask $G "$(pre_json_mode "$T/push" 'ls' bypassPermissions false)"

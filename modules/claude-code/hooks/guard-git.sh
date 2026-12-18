@@ -3,7 +3,8 @@
 # command and shows the stderr line to Claude. It asks the user (a
 # permissionDecision of "ask" on stdout) before a push that publishes a tag,
 # deletes a remote branch, force-pushes a branch other than the current one or
-# goes to something that isn't a remote of the repo.
+# goes to something that isn't a remote of the repo, and before any command
+# that runs outside the sandbox in bypass mode, where nothing else checks it.
 #
 # The command is simulated segment by segment (cd changes the directory for
 # what follows), so it is a guard against mistakes, not a sandbox: a command
@@ -54,6 +55,15 @@ cmd=$(jq -r '.tool_input.command // empty' <<<"$input" 2>/dev/null) || exit 0
 cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null) || exit 0
 [ -n "$cmd" ] || exit 0
 [ -n "$cwd" ] || cwd=$PWD
+
+# In auto mode the classifier reviews a command that leaves the sandbox, and
+# in the default modes the user is prompted for it anyway. Bypass mode has
+# neither, so ask here.
+unsandboxed=$(jq -r '.tool_input.dangerouslyDisableSandbox // false' <<<"$input" 2>/dev/null) || unsandboxed=false
+mode=$(jq -r '.permission_mode // empty' <<<"$input" 2>/dev/null) || mode=""
+if [ "$unsandboxed" = true ] && [ "$mode" = bypassPermissions ]; then
+  ask "this command runs outside the sandbox"
+fi
 
 # Cheap exit for the common case: no git at all. Any git command has to be
 # parsed, since an alias can hide a commit or push under another name.
