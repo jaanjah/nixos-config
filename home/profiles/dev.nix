@@ -35,6 +35,12 @@ in
       t3code
 
       herdr-desktop
+
+      # The Codex CLI, the same build T3 Code wraps. bubblewrap is its
+      # sandbox: without one on PATH Codex warns at every start and falls
+      # back to a bundled copy.
+      codex
+      bubblewrap
     ];
 
     home.sessionPath = [
