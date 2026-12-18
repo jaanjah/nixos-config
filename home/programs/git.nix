@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 let
   forgejo = "https://git.tailb30ba6.ts.net";
 
@@ -111,6 +111,13 @@ in
 
   # A stable path to the agent hooks, for configs outside Nix (Codex).
   xdg.configFile."git/agent-hooks".source = agentHooks;
+
+  # The hooks' PREK_HOME inside Claude Code's sandbox. The sandbox can grant
+  # write access (modules/claude-code) only to a path that already exists, and
+  # ~/.cache stays read-only there, so it is created here.
+  home.activation.prekAgentHome = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    run mkdir -p -m 700 "$HOME/.cache/prek-agent"
+  '';
 
   # Target of gpg.ssh.allowedSignersFile above.
   xdg.configFile."git/allowed_signers".text = ''
