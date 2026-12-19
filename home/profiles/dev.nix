@@ -51,5 +51,9 @@ in
     home.sessionVariables = {
       NPM_CONFIG_PREFIX = "${config.home.homeDirectory}/.npm-global";
     };
+
+    home.activation.codexStatusLine = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      run ${lib.getExe (import ../programs/codex-status-line.nix { inherit pkgs; })}
+    '';
   };
 }

@@ -75,6 +75,8 @@ in
       developer_instructions = builtins.readFile ./coordinator.md;
     })
     (codexRole "review" review)
+    # The usage-limits mod finds the session of a Codex terminal with it.
+    pkgs.lsof
   ];
 
   xdg.configFile =
@@ -108,4 +110,11 @@ in
         };
       };
     };
+
+  # The usage-limits status bar. Herdr docks it into the shown layout the first
+  # time it sees the mod; the layouts stay unmanaged.
+  # shortcut: dropping this leaves the folder behind, remove it by hand.
+  home.activation.herdrUsageLimits = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    run ${lib.getExe (pkgs.callPackage ../../../packages/herdr-usage-limits.nix { }).install}
+  '';
 }

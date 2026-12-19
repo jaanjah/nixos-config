@@ -13,6 +13,7 @@
 let
   hooks = import ./hooks.nix { inherit pkgs; };
   agentGitHooks = import ../../home/programs/agent-git-hooks { inherit pkgs; };
+  claudeHud = pkgs.callPackage ../../packages/claude-hud.nix { };
   command = drv: name: {
     type = "command";
     command = "${drv}/bin/${name}";
@@ -168,6 +169,11 @@ let
         }
       ];
     };
+
+    # Model, effort, context and the 5-hour and weekly limits, all from what
+    # Claude Code sends on stdin: the HUD reads no credentials and makes no
+    # network calls. CLAUDE_HUD_DISABLE=1 blanks it.
+    statusLine = command claudeHud "claude-hud";
 
     hooks = {
       PreToolUse = [

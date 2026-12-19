@@ -178,6 +178,97 @@
               bash ${./home/programs/git-sync/test.sh}
               touch $out
             '';
+        # The status line shows model, effort, context, 5-hour and weekly
+        # usage with no settings file.
+        claude-hud =
+          let
+            pkgs = nixpkgs.legacyPackages.${system};
+          in
+          pkgs.runCommand "claude-hud-test"
+            {
+              nativeBuildInputs = [ (pkgs.callPackage ./packages/claude-hud.nix { }) ];
+              input = builtins.toJSON {
+                model.display_name = "Opus";
+                effort.level = "high";
+                context_window.used_percentage = 8;
+                rate_limits = {
+                  five_hour.used_percentage = 24;
+                  seven_day.used_percentage = 41;
+                };
+              };
+            }
+            ''
+              export HOME=$TMPDIR
+              shown=$(claude-hud <<<"$input")
+              for part in Opus high 8% 24% 41%; do
+                grep -qF "$part" <<<"$shown" || { echo "status line lacks $part: $shown"; exit 1; }
+              done
+              touch $out
+            '';
+        # Building the mod runs its install check: only Claude and Codex are
+        # in it. This adds its installer: it mirrors the mod into its own
+        # folder and leaves a folder that is not its own alone.
+        herdr-usage-limits =
+          let
+            pkgs = nixpkgs.legacyPackages.${system};
+            mod = pkgs.callPackage ./packages/herdr-usage-limits.nix { };
+          in
+          pkgs.runCommand "herdr-usage-limits-test" { nativeBuildInputs = [ mod.install ]; } ''
+            export HOME=$TMPDIR
+            dest=$HOME/.config/herdr-app/mods/usage-limits
+
+            herdr-usage-limits-install
+            diff -r ${mod} $dest
+
+            touch $dest/helpers/opencode-go.sh $dest/jsconfig.json
+            herdr-usage-limits-install
+            test ! -e $dest/helpers/opencode-go.sh
+            test -e $dest/jsconfig.json
+
+            rm $dest/.nixos-config
+            touch $dest/helpers/mine.sh
+            herdr-usage-limits-install
+            test -e $dest/helpers/mine.sh
+
+            mv $dest $TMPDIR/elsewhere
+            touch $TMPDIR/elsewhere/.nixos-config
+            ln -s $TMPDIR/elsewhere $dest
+            herdr-usage-limits-install
+            test -e $TMPDIR/elsewhere/helpers/mine.sh
+            touch $out
+          '';
+        # The one-time Codex status line migration changes the exact old line
+        # and nothing else.
+        codex-status-line =
+          let
+            pkgs = nixpkgs.legacyPackages.${system};
+          in
+          pkgs.runCommand "codex-status-line-test"
+            {
+              nativeBuildInputs = [ (import ./home/programs/codex-status-line.nix { inherit pkgs; }) ];
+              old = ''status_line = ["context-used", "five-hour-limit", "weekly-limit"]'';
+              new = ''status_line = ["model-with-reasoning", "context-used", "five-hour-limit", "weekly-limit"]'';
+            }
+            ''
+              export HOME=$TMPDIR
+              config=$HOME/.codex/config.toml
+
+              codex-status-line
+              test ! -e $config
+
+              mkdir $HOME/.codex
+              printf '%s\n' 'model = "x"' '[tui]' "$old" 'theme = "y"' >real.toml
+              ln -s $PWD/real.toml $config
+              codex-status-line
+              printf '%s\n' 'model = "x"' '[tui]' "$new" 'theme = "y"' | diff - real.toml
+              test -L $config
+
+              printf '%s\n' '[tui]' 'status_line = ["weekly-limit"]' "x = '$old'" >real.toml
+              cp real.toml kept.toml
+              codex-status-line
+              diff kept.toml real.toml
+              touch $out
+            '';
       });
 
       # `nix develop` installs the hooks; run them manually with

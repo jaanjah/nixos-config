@@ -24,8 +24,14 @@ in
       (final: _: { t3code = final.callPackage ../../packages/t3code/package.nix { }; })
     ];
 
+    # The system file is Codex's lowest config layer, so the status line is a
+    # default: one picked with /statusline lands in ~/.codex/config.toml and
+    # wins.
     environment.etc."codex/config.toml".text = ''
       sandbox_mode = "danger-full-access"
+
+      [tui]
+      status_line = ["model-with-reasoning", "context-used", "five-hour-limit", "weekly-limit"]
     '';
 
     environment.systemPackages = with pkgs; [
