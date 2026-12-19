@@ -178,6 +178,33 @@
               bash ${./home/programs/git-sync/test.sh}
               touch $out
             '';
+        # The status line shows model, effort, context, 5-hour and weekly
+        # usage with no settings file.
+        claude-hud =
+          let
+            pkgs = nixpkgs.legacyPackages.${system};
+          in
+          pkgs.runCommand "claude-hud-test"
+            {
+              nativeBuildInputs = [ (pkgs.callPackage ./packages/claude-hud.nix { }) ];
+              input = builtins.toJSON {
+                model.display_name = "Opus";
+                effort.level = "high";
+                context_window.used_percentage = 8;
+                rate_limits = {
+                  five_hour.used_percentage = 24;
+                  seven_day.used_percentage = 41;
+                };
+              };
+            }
+            ''
+              export HOME=$TMPDIR
+              shown=$(claude-hud <<<"$input")
+              for part in Opus high 8% 24% 41%; do
+                grep -qF "$part" <<<"$shown" || { echo "status line lacks $part: $shown"; exit 1; }
+              done
+              touch $out
+            '';
       });
 
       # `nix develop` installs the hooks; run them manually with
