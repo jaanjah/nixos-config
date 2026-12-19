@@ -205,6 +205,38 @@
               done
               touch $out
             '';
+        # Building the mod runs its install check: only Claude and Codex are
+        # in it. This adds its installer: it mirrors the mod into its own
+        # folder and leaves a folder that is not its own alone.
+        herdr-usage-limits =
+          let
+            pkgs = nixpkgs.legacyPackages.${system};
+            mod = pkgs.callPackage ./packages/herdr-usage-limits.nix { };
+          in
+          pkgs.runCommand "herdr-usage-limits-test" { nativeBuildInputs = [ mod.install ]; } ''
+            export HOME=$TMPDIR
+            dest=$HOME/.config/herdr-app/mods/usage-limits
+
+            herdr-usage-limits-install
+            diff -r ${mod} $dest
+
+            touch $dest/helpers/opencode-go.sh $dest/jsconfig.json
+            herdr-usage-limits-install
+            test ! -e $dest/helpers/opencode-go.sh
+            test -e $dest/jsconfig.json
+
+            rm $dest/.nixos-config
+            touch $dest/helpers/mine.sh
+            herdr-usage-limits-install
+            test -e $dest/helpers/mine.sh
+
+            mv $dest $TMPDIR/elsewhere
+            touch $TMPDIR/elsewhere/.nixos-config
+            ln -s $TMPDIR/elsewhere $dest
+            herdr-usage-limits-install
+            test -e $TMPDIR/elsewhere/helpers/mine.sh
+            touch $out
+          '';
         # The one-time Codex status line migration changes the exact old line
         # and nothing else.
         codex-status-line =
