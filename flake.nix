@@ -26,6 +26,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     quadlet-nix.url = "github:SEIAROTg/quadlet-nix";
+    # Claude Code and Codex, see modules/profiles/dev.nix. Built against our
+    # nixpkgs, so upstream's binary cache does not apply.
+    llm-agents = {
+      url = "github:numtide/llm-agents.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # nixpkgs' deadlock-mod-manager trails upstream by a major version, so
     # take the package from upstream's own flake. Pinned to a release tag;
     # bump it here to update.
