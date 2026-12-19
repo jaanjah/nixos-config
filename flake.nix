@@ -237,38 +237,6 @@
             test -e $TMPDIR/elsewhere/helpers/mine.sh
             touch $out
           '';
-        # The one-time Codex status line migration changes the exact old line
-        # and nothing else.
-        codex-status-line =
-          let
-            pkgs = nixpkgs.legacyPackages.${system};
-          in
-          pkgs.runCommand "codex-status-line-test"
-            {
-              nativeBuildInputs = [ (import ./home/programs/codex-status-line.nix { inherit pkgs; }) ];
-              old = ''status_line = ["context-used", "five-hour-limit", "weekly-limit"]'';
-              new = ''status_line = ["model-with-reasoning", "context-used", "five-hour-limit", "weekly-limit"]'';
-            }
-            ''
-              export HOME=$TMPDIR
-              config=$HOME/.codex/config.toml
-
-              codex-status-line
-              test ! -e $config
-
-              mkdir $HOME/.codex
-              printf '%s\n' 'model = "x"' '[tui]' "$old" 'theme = "y"' >real.toml
-              ln -s $PWD/real.toml $config
-              codex-status-line
-              printf '%s\n' 'model = "x"' '[tui]' "$new" 'theme = "y"' | diff - real.toml
-              test -L $config
-
-              printf '%s\n' '[tui]' 'status_line = ["weekly-limit"]' "x = '$old'" >real.toml
-              cp real.toml kept.toml
-              codex-status-line
-              diff kept.toml real.toml
-              touch $out
-            '';
       });
 
       # `nix develop` installs the hooks; run them manually with
