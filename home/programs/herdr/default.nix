@@ -8,9 +8,13 @@ let
 
   # `codex -p <name>` layers ~/.codex/<name>.config.toml over config.toml,
   # which Codex rewrites itself and so stays unmanaged (see git.nix).
+  # Repos such as homelab-infra keep their rules in CLAUDE.md only, which
+  # Codex skips unless told; AGENTS.md still wins where a folder has both.
   codexProfile = name: settings: {
     name = ".codex/${name}.config.toml";
-    value.source = toml.generate "codex-${name}.config.toml" settings;
+    value.source = toml.generate "codex-${name}.config.toml" (
+      { project_doc_fallback_filenames = [ "CLAUDE.md" ]; } // settings
+    );
   };
 
   # --no-daemon: a shared Codex daemon would give every session the first
