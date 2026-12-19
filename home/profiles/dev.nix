@@ -31,7 +31,7 @@ in
       package-version-server
 
       # T3 Code: desktop/web GUI over the coding-agent CLIs. It drives the
-      # installed `claude`, so the managed settings, sandbox and hooks still
+      # installed `claude`, so the managed settings and hooks still
       # apply. Update it through nixpkgs, not the in-app updater.
       t3code
 

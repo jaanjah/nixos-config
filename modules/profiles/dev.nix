@@ -24,6 +24,10 @@ in
       (final: _: { t3code = final.callPackage ../../packages/t3code/package.nix { }; })
     ];
 
+    environment.etc."codex/config.toml".text = ''
+      sandbox_mode = "danger-full-access"
+    '';
+
     environment.systemPackages = with pkgs; [
       binutils
       bun

@@ -24,7 +24,7 @@ Pick the task class from the "Model routing" table in AGENTS.md, then start the 
 ## Running workers
 
 - Read `hc --skill` before your first `hc` command in a session and follow it.
-- `hc` talks to herdr-core over a Unix socket that your sandbox blocks. Ask to run each `hc` command outside the sandbox; do not retry it inside. Only `hc --skill` and `--help` run inside it: they just print text.
+- Never retry a worker launch until you have checked whether it started.
 - Start workers with `hc`, never with your built-in sub-agents: Jaan watches and steers workers in Herdr.
 - One worker per task: `hc run --bg --name <short-name> --cwd <folder> <template> "<task>"`. The task states the goal, the exact scope (repo, files, branch or worktree), what done looks like and what to leave alone. A worker knows nothing you did not write there.
 - Check `first_message.sent` in the output. If it is false the task was not sent: `hc read <name>` shows why, often a dialog that asks to trust the folder.

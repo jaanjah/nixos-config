@@ -42,14 +42,9 @@ let
         "Read(./secrets/**)"
         "Read(./**/*key*.pem)"
         "Read(./**/*.key)"
-        # sandbox.credentials below masks it for Bash only; Read, Glob and
-        # Grep run outside the sandbox and need this rule.
+        # These tool rules cannot isolate credentials from unsandboxed Bash.
         "Read(~/.config/sops/age/**)"
-        # mail-rules: the Proton Bridge password can read, move, delete and
-        # send all mail, so only Jaan runs the CLIs that use it (`!` commands
-        # bypass these rules). The command patterns are best effort: the real
-        # barrier is that the sandbox blocks the Secret Service socket and
-        # hides the Bridge's own files (sandbox.credentials below).
+        # Only Jaan runs the mail-rules CLIs that use the Bridge password.
         "Read(~/.config/protonmail/**)"
         "Read(~/.local/share/protonmail/**)"
         "Bash(bun run census*)"
@@ -60,11 +55,7 @@ let
         "Bash(bun src/cli/backfill.ts*)"
         "Bash(secret-tool *protonmail-bridge*)"
       ];
-      # Herdr commands that only read or arrange the window. herdr-core starts
-      # programs outside the sandbox, past its credential masks and network
-      # allowlist, so anything that starts a program or types
-      # into one (hc run/exec/send/keys/file, --argv, terminal.send_key, mod
-      # checks) must stay off this list and keep the auto-mode check.
+      # Keep commands that launch programs or send input subject to auto-mode checks.
       allow = [
         "Bash(herdr-app ls)"
         "Bash(herdr-app status)"
@@ -109,7 +100,7 @@ let
     };
 
     sandbox = {
-      enabled = true;
+      enabled = false;
       autoAllowBashIfSandboxed = true;
       # These can't work sandboxed, so they run with the user's access, but
       # through the regular permission flow (the auto-mode check) instead of
