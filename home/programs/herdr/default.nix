@@ -4,27 +4,35 @@
 # "Model routing" table in ai-brain's AGENTS.md; change both together.
 { lib, pkgs, ... }:
 let
-  toml = pkgs.formats.toml { };
-
-  # `codex -p <name>` layers ~/.codex/<name>.config.toml over config.toml,
-  # which Codex rewrites itself and so stays unmanaged (see git.nix).
-  # Repos such as homelab-infra keep their rules in CLAUDE.md only, which
-  # Codex skips unless told; AGENTS.md still wins where a folder has both.
-  codexProfile = name: settings: {
-    name = ".codex/${name}.config.toml";
-    value.source = toml.generate "codex-${name}.config.toml" (
-      { project_doc_fallback_filenames = [ "CLAUDE.md" ]; } // settings
-    );
-  };
-
+  # Settings go in as -c flags, not a `-p` profile file: Codex saves UI
+  # decisions such as folder trust into the active profile, and a profile
+  # from the Nix store is read-only. Without one they land in config.toml,
+  # /model included: a model picked in a role becomes plain codex's default.
+  # shortcut: Codex 0.177 marks -c deprecated; switch if an update drops it.
   # --no-daemon: a shared Codex daemon would give every session the first
   # terminal's identity and run its commands outside hc.
-  codex = profile: [
-    "codex"
-    "--no-daemon"
-    "-p"
-    profile
-  ];
+  # Repos such as homelab-infra keep their rules in CLAUDE.md only, which
+  # Codex skips unless told; AGENTS.md still wins where a folder has both.
+  codexRole =
+    name: settings:
+    pkgs.writeShellApplication {
+      name = "codex-${name}";
+      runtimeInputs = [ pkgs.codex ];
+      # The instructions quote `hc` commands; they are text, not expansions.
+      excludeShellChecks = [ "SC2016" ];
+      text = ''
+        exec codex --no-daemon ${
+          lib.escapeShellArgs (
+            lib.concatLists (
+              lib.mapAttrsToList (key: value: [
+                "-c"
+                "${key}=${builtins.toJSON value}"
+              ]) ({ project_doc_fallback_filenames = [ "CLAUDE.md" ]; } // settings)
+            )
+          )
+        } "$@"
+      '';
+    };
 
   review = {
     model = "gpt-6.3-astra";
@@ -60,13 +68,13 @@ let
   };
 in
 {
-  home.file = lib.listToAttrs [
-    (codexProfile "coordinator" {
+  home.packages = [
+    (codexRole "coordinator" {
       model = "gpt-6.3-astra";
       model_reasoning_effort = "low";
       developer_instructions = builtins.readFile ./coordinator.md;
     })
-    (codexProfile "review" review)
+    (codexRole "review" review)
   ];
 
   xdg.configFile =
@@ -84,7 +92,7 @@ in
       ))
       (template "codex-review" {
         description = "Review of a diff a Claude model wrote (${review.model}, ${review.model_reasoning_effort})";
-        command = lib.concatStringsSep " " (codex "review");
+        command = "codex-review";
         instructions = ./reviewer.md;
       })
     ]
@@ -96,7 +104,7 @@ in
         programs.coordinator = {
           name = "Coordinator";
           icon = "icons/codex.svg";
-          run = codex "coordinator";
+          run = [ "codex-coordinator" ];
         };
       };
     };
