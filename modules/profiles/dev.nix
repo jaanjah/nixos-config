@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   lib,
   pkgs,
   ...
@@ -20,12 +21,26 @@ in
     # When the PR lands and flake.lock is updated, delete this overlay and
     # packages/t3code.
     # @link https://github.com/NixOS/nixpkgs/pull/589125
+    #
+    # Claude Code and Codex come from llm-agents.nix. Replacing the nixpkgs
+    # attributes moves every user at once: the packages here and in
+    # home/profiles/dev.nix, T3 Code and the Herdr role wrappers.
     nixpkgs.overlays = [
-      (final: _: { t3code = final.callPackage ../../packages/t3code/package.nix { }; })
+      inputs.llm-agents.overlays.shared-nixpkgs
+      (final: _: {
+        inherit (final.llm-agents) claude-code codex;
+        t3code = final.callPackage ../../packages/t3code/package.nix { };
+      })
     ];
 
+    # nixpkgs' Codex patches the shared daemon off; llm-agents.nix keeps
+    # upstream's default (on). See --no-daemon in home/programs/herdr.
+    # @link https://github.com/openai/codex/issues/48195
     environment.etc."codex/config.toml".text = ''
       sandbox_mode = "danger-full-access"
+
+      [features]
+      daemon_auto_start = false
     '';
 
     environment.systemPackages = with pkgs; [
