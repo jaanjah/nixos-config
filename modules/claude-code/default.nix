@@ -176,6 +176,13 @@ let
     statusLine = command claudeHud "claude-hud";
 
     hooks = {
+      # Fires on startup, /clear, /resume and compaction: every time the
+      # session id to come back to changes.
+      SessionStart = [
+        {
+          hooks = [ (command hooks.resume "claude-resume") ];
+        }
+      ];
       PreToolUse = [
         {
           matcher = "Bash";

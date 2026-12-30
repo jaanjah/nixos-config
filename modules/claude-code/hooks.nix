@@ -47,4 +47,13 @@ in
     ];
     text = builtins.readFile ./hooks/typecheck.sh;
   };
+  resume = pkgs.writeShellApplication {
+    name = "claude-resume";
+    runtimeInputs = with pkgs; [
+      coreutils
+      jq
+      procps
+    ];
+    text = builtins.readFile ./hooks/resume.sh;
+  };
 }

@@ -107,6 +107,8 @@
                 pkgs.git
                 pkgs.gitleaks
                 pkgs.jq
+                # `script`: a terminal for the resume hook to write to.
+                pkgs.util-linux
               ];
             }
             ''

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for the Claude Code hooks. The claude-hooks flake check runs this with
-# the hook binaries, git, jq and gitleaks on PATH and HOME pointing at a
+# the hook binaries, git, jq, gitleaks and script on PATH and HOME pointing at a
 # throwaway directory.
 set -uo pipefail
 
@@ -632,6 +632,48 @@ git init -q -b feat/x "$T/jail-git"
 printf '#!%s\necho evil >"%s/.git/hooks/pre-commit" 2>/dev/null\nexit 0\n' "$BASH_BIN" "$T/jail-git" >"$T/jail-git/node_modules/.bin/biome"
 expect 0 format_jail_git_exit0 $F "$(post_json "$T/jail-git" "$T/jail-git/src/a.ts")"
 no_file format_jail_git_dir_readonly "$T/jail-git/.git/hooks/pre-commit"
+
+# --- resume: reports `claude --resume <id>` to the terminal (OSC 7577) -------
+# The hook looks for a parent process named claude and writes to its terminal.
+# A script's process name is its file name, and `script` gives it a terminal.
+mkdir -p "$T/resume"
+RESUME_ID=450bd9a6-d2e8-4ccd-80b2-4bc88a05fd53
+RESUME_TOKEN=dummy-token-replace-me
+printf '#!%s\nclaude-resume <"%s/resume/in"\nexit\n' "$BASH_BIN" "$T" >"$T/resume/claude"
+chmod +x "$T/resume/claude"
+jq -nc --arg id "$RESUME_ID" '{hook_event_name: "SessionStart", session_id: $id}' >"$T/resume/in"
+
+# resume_report <claude args>: what the terminal receives.
+resume_report() {
+  CLAUDE_PROJECT_DIR=/proj script -qec "$T/resume/claude $1" /dev/null
+}
+
+out=$(OSC7577_TOKEN=$RESUME_TOKEN resume_report "--model m --resume 11111111-1111-4111-8111-111111111111 --effort e")
+if [[ $out =~ $'\e]7577;'(pid=[0-9]+:time=[0-9]+:argv=([^:]+):cwd=([^:]+)):mac=([0-9a-f]{64})$'\a' ]]; then
+  body=${BASH_REMATCH[1]} mac=${BASH_REMATCH[4]}
+  argv=$(tr , '\n' <<<"${BASH_REMATCH[2]}" | while read -r arg; do
+    base64 -d <<<"$arg"
+    echo
+  done | paste -sd' ')
+  cwd=$(base64 -d <<<"${BASH_REMATCH[3]}")
+  if [ "$argv" != "claude --effort e --resume $RESUME_ID" ] || [ "$cwd" != /proj ]; then
+    fail resume_reports_command "argv '$argv', cwd '$cwd'"
+  elif [ "$(printf '%s:%s' "$body" "$RESUME_TOKEN" | sha256sum | cut -d' ' -f1)" != "$mac" ]; then
+    fail resume_reports_command "mac does not match the body"
+  else
+    pass resume_reports_command
+  fi
+else
+  fail resume_reports_command "no report: $(printf %q "$out")"
+fi
+
+# Flags Claude Code does not restore on resume, and runs with no conversation.
+for flags in "--tools Read" "--init-only" "-p hello"; do
+  out=$(OSC7577_TOKEN=$RESUME_TOKEN resume_report "--effort e $flags")
+  [ -z "$out" ] && pass "resume_skips ${flags%% *}" || fail "resume_skips ${flags%% *}" "$(printf %q "$out")"
+done
+out=$(resume_report "")
+[ -z "$out" ] && pass resume_skips_without_token || fail resume_skips_without_token "$(printf %q "$out")"
 
 # ---------------------------------------------------------------------------
 echo "$passes passed, $fails failed"
