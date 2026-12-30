@@ -96,6 +96,7 @@ in
     };
 
     environment.systemPackages = with pkgs; [
+      dosbox-staging
       jdk11
       prismlauncher
       runelite
