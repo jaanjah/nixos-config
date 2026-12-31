@@ -4,7 +4,7 @@
 
     shellAliases = {
       ssh = "kitten ssh";
-      claude = "claude --model claude-fable-5-2 --effort high";
+      claude = "claude --model claude-opus-5-6 --effort xhigh";
     };
 
     interactiveShellInit = ''
